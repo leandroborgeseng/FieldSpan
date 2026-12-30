@@ -47,7 +47,7 @@ export class WorkspaceController{
  @Patch('settings')
  async settingsUpdate(@Req()r:AuthedRequest,@Body()body:unknown){
   requireAdmin(r.actor);
-  const p=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit'])}).strict().parse(body);
+  const p=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit']),language:z.enum(['en-CA','fr-CA']).optional()}).strict().parse(body);
   const [org]=await this.db.$transaction([this.db.organisation.update({where:{id:r.actor.orgId},data:p,select:{name:true,province:true,timezone:true,currency:true,language:true}}),this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'UPDATE',resource:'organisation',recordId:r.actor.orgId}})]);
   return org;
  }

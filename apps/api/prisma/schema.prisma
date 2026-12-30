@@ -32,16 +32,33 @@ model Organisation {
   qualificationRecords    Qualification[]
   rateRecords             Rate[]
   timesheetRecords        Timesheet[]
+  safetyAssessmentRecords SafetyAssessment[]
   taskRecords             Task[]
   workOrderRecords        WorkOrder[]
   materialRecords         Material[]
   materialUsageRecords    MaterialUsage[]
   supplierRecords         Supplier[]
   purchaseOrderRecords    PurchaseOrder[]
-  safetyAssessmentRecords SafetyAssessment[]
   incidentRecords         Incident[]
   progressRecordRecords   ProgressRecord[]
   documentRecords         Document[]
+  idempotencyRecords      IdempotencyRecord[]
+}
+
+model IdempotencyRecord {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  userId       String
+  key          String
+  method       String
+  path         String
+  statusCode   Int
+  response     Json
+  createdAt    DateTime     @default(now())
+
+  @@unique([orgId, userId, key])
+  @@index([orgId, createdAt])
 }
 
 model User {

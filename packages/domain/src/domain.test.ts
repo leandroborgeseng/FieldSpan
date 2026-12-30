@@ -1,6 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {calculateCents,mayTransition,validateFields} from './index';
+import {calculateCents,mayTransition,validateFields,human} from './index';
+test('human preserves JHA and Québec spelling',()=>{
+ assert.equal(human('JHA'),'JHA');
+ assert.equal(human('daily jha register'),'Daily JHA Register');
+ assert.equal(human('Québec'),'Québec');
+});
 test('hourly and piecework round to CAD cents',()=>{
  assert.equal(calculateCents(8,35),28000);
  assert.equal(calculateCents(1836,0.344),63158);
