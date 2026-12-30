@@ -21,3 +21,42 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  docker-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      APP_ORIGIN: https://fieldspan.example.test
+      SEED_ADMIN_EMAIL: ci-admin@example.test
+      SEED_DEMO: "true"
+      SEED_ORG_NAME: Fieldspan CI
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate throwaway credentials
+        shell: bash
+        run: |
+          for key in POSTGRES_PASSWORD DB_PASSWORD JWT_SECRET SEED_ADMIN_PASSWORD; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - name: Validate Compose and start the three containers
+        run: |
+          docker compose config --quiet
+          docker compose up --build --detach --wait --wait-timeout 360
+      - name: Verify startup, private application role and HTTPS cookie configuration
+        run: |
+          docker compose exec -T db psql -U postgres -d fieldspan -Atc "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole FROM pg_roles WHERE rolname='fieldspan'" | grep -qx t
+          docker compose exec -T db psql -U postgres -d fieldspan -Atc "SELECT count(*) FROM \"User\" WHERE role = 'ADMIN'" | grep -qx 1
+          docker compose exec -T -e TEST_APP_ORIGIN="$APP_ORIGIN" -e TEST_ADMIN_EMAIL="$SEED_ADMIN_EMAIL" -e TEST_ADMIN_PASSWORD="$SEED_ADMIN_PASSWORD" web node --input-type=module < scripts/container-smoke.mjs
+      - name: Restart without seed credentials; verify data survives
+        run: |
+          SEED_ADMIN_EMAIL= SEED_ADMIN_PASSWORD= docker compose up -d --wait --wait-timeout 180 --force-recreate api web
+          docker compose exec -T db psql -U postgres -d fieldspan -Atc "SELECT count(*) FROM \"User\" WHERE role = 'ADMIN'" | grep -qx 1
+          docker compose exec -T -e TEST_APP_ORIGIN="$APP_ORIGIN" -e TEST_ADMIN_EMAIL="$SEED_ADMIN_EMAIL" -e TEST_ADMIN_PASSWORD="$SEED_ADMIN_PASSWORD" web node --input-type=module < scripts/container-smoke.mjs
+      - name: Diagnostics on failure
+        if: failure()
+        run: docker compose ps -a && docker compose logs --tail=100
+      - name: Clean up throwaway containers and test volume
+        if: always()
+        run: docker compose down --volumes --remove-orphans

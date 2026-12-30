@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
-import { Module, Catch, ArgumentsHost, ExceptionFilter, HttpException, HttpStatus, Controller, Get } from '@nestjs/common';
+import { Module, Catch, ArgumentsHost, ExceptionFilter, HttpException, HttpStatus, Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerGuard, ThrottlerModule, SkipThrottle } from '@nestjs/throttler';
 import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
 import cookieParser from 'cookie-parser';
@@ -27,7 +27,15 @@ class ApiErrors implements ExceptionFilter {
  }
 }
 @Controller('health')
-class HealthController { @Get() health(){return {status:'ok',service:'fieldspan-api'};} }
+class HealthController {
+ constructor(@Inject(Db) private readonly db:Db){}
+ @Get() @SkipThrottle()
+ async health(){
+  try { await this.db.$queryRaw`SELECT 1`; }
+  catch { throw new ServiceUnavailableException('Database unavailable.'); }
+  return {status:'ok',service:'fieldspan-api'};
+ }
+}
 @Module({
  imports:[JwtModule.register({secret:process.env.JWT_SECRET}),ThrottlerModule.forRoot([{ttl:60000,limit:120}])],
  controllers:[AuthController,RecordController,WorkspaceController,HealthController],

@@ -29,6 +29,12 @@ All user-facing copy is in English (Canada). CAD calculations do not calculate p
 | Workspace | pnpm monorepo with shared domain types, field definitions, validations and workflow rules |
 | Checks | Node test runner, TypeScript, production build, integration smoke test |
 
+## Deploy to Coolify — Docker Compose
+
+The repository includes a production-style Compose stack for the pilot: Next.js standalone, NestJS and PostgreSQL 17, with persistent storage, automatic migrations, one-time first-admin/demo bootstrap and health checks. Docker is required only on the deployment host, not on the local Windows development machine.
+
+See the **[step-by-step Coolify deployment guide](docs/COOLIFY.md)**. Use a fresh test database, unique secrets and a valid HTTPS domain; only the web service should be assigned a public domain.
+
 ## Local development — no Docker
 
 Prerequisites: Node.js 22 or 24, pnpm 11.25.0, PostgreSQL 16/17/18 installed and running. The service uses ports 3000 (web) and 4000 (API) locally.
