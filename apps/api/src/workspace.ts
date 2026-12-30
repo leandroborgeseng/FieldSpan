@@ -1,0 +1,110 @@
+import {BadRequestException,Body,Controller,Get,Inject,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
+import {z} from 'zod';
+import type {Response} from 'express';
+import {provinces} from '@fieldspan/domain';
+import {Db} from './db';
+import {hashPassword,requireAdmin,requireManager,SessionGuard,type AuthedRequest} from './security';
+const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true} as const;
+const date=(v:Date)=>v.toISOString().slice(0,10);
+const sum=(rows:{amountCents:unknown}[])=>rows.reduce((total,row)=>total+Number(row.amountCents),0);
+function csv(value:unknown){let s=String(value??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
+@Controller('workspace') @UseGuards(SessionGuard)
+export class WorkspaceController{
+ constructor(@Inject(Db)private db:Db){}
+ @Get('overview')
+ async overview(@Req()r:AuthedRequest){
+  const a=r.actor;const orgId=a.orgId;
+  const worker=a.role==='WORKER';
+  const assigned=worker&&a.workerId?await this.db.assignment.findMany({where:{orgId,workerId:a.workerId,status:'ACTIVE'},select:{projectId:true}}):[];
+  const projectWhere=worker?{orgId,id:{in:assigned.map(x=>x.projectId)}}:{orgId};
+  const ownWhere=worker?{orgId,workerId:a.workerId??'__unassigned__',projectId:{in:assigned.map(x=>x.projectId)}}:{orgId};
+  const today=date(new Date());
+  const weekStart=new Date();weekStart.setUTCDate(weekStart.getUTCDate()-((weekStart.getUTCDay()+6)%7));
+  const since=date(weekStart);
+  const [projects,workers,timesheets,tasks,safety,progress,orders,materials]=await Promise.all([
+   this.db.project.findMany({where:projectWhere,select:{id:true,name:true,code:true,city:true,province:true,status:true,contractValue:true}}),
+   worker?Promise.resolve(a.workerId?1:0):this.db.worker.count({where:{orgId,status:'ACTIVE'}}),
+   this.db.timesheet.findMany({where:{...ownWhere,workDate:{gte:since,lte:today}},select:{id:true,workerId:true,projectId:true,workDate:true,hours:true,amountCents:true,status:true,payMode:true}}),
+   this.db.task.findMany({where:ownWhere,select:{id:true,name:true,projectId:true,dueDate:true,status:true,priority:true},orderBy:{dueDate:'asc'}}),
+   this.db.safetyAssessment.findMany({where:{...ownWhere,workDate:today},select:{status:true,signedAt:true}}),
+   worker?Promise.resolve([]):this.db.progressRecord.findMany({where:{orgId},orderBy:[{workDate:'desc'},{createdAt:'desc'}],select:{projectId:true,locationId:true,trade:true,unit:true,targetQty:true,completedQty:true}}),
+   worker?Promise.resolve([]):this.db.purchaseOrder.findMany({where:{orgId},select:{projectId:true,status:true,amountCents:true}}),
+   worker?Promise.resolve([]):this.db.materialUsage.findMany({where:{orgId},select:{projectId:true,amountCents:true}}),
+  ]);
+  const current=progress.filter((p,i)=>progress.findIndex(o=>o.projectId===p.projectId&&o.locationId===p.locationId&&o.trade===p.trade&&o.unit===p.unit)===i);
+  const summary=projects.map(p=>{
+   const items=current.filter(x=>x.projectId===p.id&&Number(x.targetQty)>0);
+   const percentage=items.length?Math.round(items.reduce((n,x)=>n+Number(x.completedQty)/Number(x.targetQty)*100,0)/items.length):0;
+   return {...p,contractValue:worker?undefined:p.contractValue,percentage,hasProgress:items.length>0,labourCents:sum(timesheets.filter(x=>x.projectId===p.id&&x.status==='APPROVED')),materialCents:sum(materials.filter(x=>x.projectId===p.id)),committedCents:sum(orders.filter(x=>x.projectId===p.id&&['APPROVED','ORDERED','PART_RECEIVED','RECEIVED'].includes(x.status)))};
+  });
+  const approved=timesheets.filter(x=>x.status==='APPROVED');
+  const activeTasks=tasks.filter(x=>['OPEN','IN_PROGRESS'].includes(x.status));
+  const daily=Array.from({length:7},(_,i)=>{const d=new Date(weekStart);d.setUTCDate(d.getUTCDate()+i);const day=date(d);return {day,cents:sum(approved.filter(x=>x.workDate===day))};});
+  return {today,since,worker,projectCount:projects.filter(x=>x.status==='ACTIVE').length,workers,approvedCents:sum(approved),hours:timesheets.reduce((v,t)=>v+Number(t.hours),0),pending:timesheets.filter(t=>t.status==='SUBMITTED').length,ordersPending:orders.filter(t=>t.status==='SUBMITTED').length,safetySigned:safety.filter(s=>s.signedAt).length,openTasks:activeTasks.length,overdue:activeTasks.filter(t=>t.dueDate<today).length,projects:summary,tasks:activeTasks.slice(0,8),daily};
+ }
+ @Get('settings')
+ settings(@Req()r:AuthedRequest){return r.actor.organisation;}
+ @Patch('settings')
+ async settingsUpdate(@Req()r:AuthedRequest,@Body()body:unknown){
+  requireAdmin(r.actor);
+  const p=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit'])}).strict().parse(body);
+  const [org]=await this.db.$transaction([this.db.organisation.update({where:{id:r.actor.orgId},data:p,select:{name:true,province:true,timezone:true,currency:true,language:true}}),this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'UPDATE',resource:'organisation',recordId:r.actor.orgId}})]);
+  return org;
+ }
+ @Get('users') users(@Req()r:AuthedRequest){requireAdmin(r.actor);return this.db.user.findMany({where:{orgId:r.actor.orgId},select:userSelect,orderBy:{name:'asc'}});}
+ @Post('users')
+ async createUser(@Req()r:AuthedRequest,@Body()body:unknown){
+  requireAdmin(r.actor);
+  const p=z.object({name:z.string().trim().min(2).max(120),email:z.string().email().max(254).transform(v=>v.toLowerCase()),password:z.string().min(12).max(256),role:z.enum(['ADMIN','MANAGER','WORKER']),workerId:z.string().max(100).nullable().optional()}).strict().parse(body);
+  if(p.role==='WORKER'&&!p.workerId)throw new BadRequestException('Link a worker profile.');
+  const passwordHash=await hashPassword(p.password);
+  return this.db.$transaction(async tx=>{
+   if(p.workerId&&!await tx.worker.findFirst({where:{id:p.workerId,orgId:r.actor.orgId,status:'ACTIVE'}}))throw new BadRequestException('Worker is invalid.');
+   if(p.workerId&&await tx.user.findFirst({where:{orgId:r.actor.orgId,workerId:p.workerId,active:true}}))throw new BadRequestException('Worker already has an active account.');
+   const user=await tx.user.create({data:{orgId:r.actor.orgId,name:p.name,email:p.email,passwordHash,role:p.role,workerId:p.workerId??null},select:userSelect});
+   await tx.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'CREATE',resource:'users',recordId:user.id,detail:{role:p.role}}});return user;
+  });
+ }
+ @Patch('users/:id')
+ async accountStatus(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){
+  requireAdmin(r.actor);if(id===r.actor.id)throw new BadRequestException('You cannot deactivate your own account.');
+  const p=z.object({active:z.boolean()}).strict().parse(body);
+  return this.db.$transaction(async tx=>{
+   const target=await tx.user.findFirst({where:{id,orgId:r.actor.orgId}});if(!target)throw new BadRequestException('User not found.');
+   if(p.active&&target.workerId&&await tx.user.findFirst({where:{orgId:r.actor.orgId,workerId:target.workerId,active:true,id:{not:id}}}))throw new BadRequestException('Worker already has an active account.');
+   await tx.user.update({where:{id},data:{active:p.active}});
+   if(!p.active)await tx.session.updateMany({where:{userId:id},data:{revokedAt:new Date()}});
+   await tx.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:p.active?'ACTIVATE':'DEACTIVATE',resource:'users',recordId:id}});return {ok:true};
+  },{isolationLevel:'Serializable'});
+ }
+ @Get('audit')
+ async audit(@Req()r:AuthedRequest){requireAdmin(r.actor);return this.db.auditLog.findMany({where:{orgId:r.actor.orgId},orderBy:{createdAt:'desc'},take:200});}
+
+ @Get('timesheet-summary')
+ async timesheetSummary(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string){
+  const range=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);range.parse(from);range.parse(to);if(from>to)throw new BadRequestException('Invalid period.');
+  const a=r.actor;const own=a.role==='WORKER'?{workerId:a.workerId??'__unassigned__'}:{};
+  const rows=await this.db.timesheet.findMany({where:{orgId:a.orgId,...own,workDate:{gte:from,lte:to}},select:{id:true,workDate:true,status:true,payMode:true,hours:true,quantity:true,amountCents:true,worker:{select:{id:true,name:true}},project:{select:{id:true,name:true}}},orderBy:{workDate:'desc'}});
+  const grouped=new Map<string,{worker:string;project:string;hours:number;pieceEntries:number;approvedCents:number;pendingCents:number;entries:number}>();
+  for(const row of rows){const key=row.worker.id+':'+row.project.id;const entry=grouped.get(key)??{worker:row.worker.name,project:row.project.name,hours:0,pieceEntries:0,approvedCents:0,pendingCents:0,entries:0};entry.entries++;entry.hours+=Number(row.hours);if(row.payMode==='PIECEWORK')entry.pieceEntries++;if(row.status==='APPROVED')entry.approvedCents+=Number(row.amountCents);if(row.status==='SUBMITTED')entry.pendingCents+=Number(row.amountCents);grouped.set(key,entry);}
+  return {from,to,rows:[...grouped.values()],totalEntries:rows.length,totalHours:rows.reduce((n,x)=>n+Number(x.hours),0),approvedCents:sum(rows.filter(x=>x.status==='APPROVED')),pendingCents:sum(rows.filter(x=>x.status==='SUBMITTED'))};
+ }
+ @Get('finance')
+ async finance(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string){
+  requireManager(r.actor);const range=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);range.parse(from);range.parse(to);if(from>to)throw new BadRequestException('Invalid period.');
+  const orgId=r.actor.orgId;
+  const [labour,material,orders]=await Promise.all([
+   this.db.timesheet.findMany({where:{orgId,status:'APPROVED',workDate:{gte:from,lte:to}},select:{id:true,workDate:true,payMode:true,worker:{select:{name:true}},project:{select:{name:true}},amountCents:true,hours:true,quantity:true,rate:true}}),
+   this.db.materialUsage.findMany({where:{orgId,workDate:{gte:from,lte:to}},select:{project:{select:{name:true}},material:{select:{name:true}},quantity:true,amountCents:true,workDate:true}}),
+   this.db.purchaseOrder.findMany({where:{orgId,requiredDate:{gte:from,lte:to},status:{in:['APPROVED','ORDERED','PART_RECEIVED','RECEIVED']}},select:{project:{select:{name:true}},supplier:{select:{name:true}},amountCents:true,status:true,requiredDate:true}})
+  ]);
+  return {from,to,labourCents:sum(labour),materialCents:sum(material),committedCents:sum(orders),labour,material,orders};
+ }
+ @Get('payroll.csv')
+ async exportPayroll(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string,@Res()res:Response){
+  const data=await this.finance(r,from,to);
+  await this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'EXPORT',resource:'payroll',recordId:from+'_'+to}});
+  const lines=[['Date','Worker','Project','Pay mode','Hours','Piece quantity','CAD rate','Gross CAD (before deductions)'],...data.labour.map(x=>[x.workDate,x.worker.name,x.project.name,x.payMode,x.hours,x.quantity,x.rate,(Number(x.amountCents)/100).toFixed(2)])];
+  res.setHeader('Content-Type','text/csv; charset=utf-8');res.attachment('fieldspan-approved-labour.csv');res.send('\uFEFF'+lines.map(l=>l.map(csv).join(',')).join('\r\n'));
+ }
+}

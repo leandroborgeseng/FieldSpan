@@ -1,0 +1,215 @@
+import {BadRequestException,Body,ConflictException,Controller,ForbiddenException,Get,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
+import {z} from 'zod';
+import type {Response} from 'express';
+import {calculateCents,isResource,mayTransition,resources,validateFields,type ResourceKey} from '@fieldspan/domain';
+import {Db} from './db';
+import {SessionGuard,type Actor,type AuthedRequest} from './security';
+
+const models={
+ clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document',
+} as const;
+type Tx=Prisma.TransactionClient;
+type Row=Record<string,any> & {id:string;orgId:string;version:number}; // Dynamic delegate selected exclusively from the typed whitelist.
+type Delegate={findMany:(args:any)=>Promise<Row[]>;findFirst:(args:any)=>Promise<Row|null>;count:(args:any)=>Promise<number>;create:(args:any)=>Promise<Row>;updateMany:(args:any)=>Promise<{count:number}>};
+const model=(tx:Tx,key:ResourceKey)=>tx[models[key]] as unknown as Delegate;
+const select=(key:ResourceKey)=>{
+ const result:Record<string,boolean>={id:true,orgId:true,createdAt:true,updatedAt:true,createdBy:true,version:true};
+ for(const f of resources[key].fields)result[f.key]=true;
+ if(resources[key].statuses)Object.assign(result,{status:true,decisionNote:true,approvedAt:true,approvedBy:true});
+ if(['timesheets','material-usage','purchase-orders'].includes(key))result.amountCents=true;
+ if(key==='safety')result.signedAt=true;
+ if(key==='documents')Object.assign(result,{fileName:true,mimeType:true});
+ return result;
+};
+const version=z.number().int().positive();
+const fieldInput=z.object({data:z.record(z.unknown()),version:version.optional()}).strict();
+const denied=()=>new ForbiddenException('You do not have permission for this operation.');
+const n=(value:unknown)=>Number(value??0);
+@Injectable()
+export class RecordService{
+ constructor(@Inject(Db)private db:Db){}
+ private async projectIds(tx:Tx,a:Actor){
+  if(!a.workerId)return [];
+  const assignments=await tx.assignment.findMany({where:{orgId:a.orgId,workerId:a.workerId,status:'ACTIVE'},select:{projectId:true}});
+  return assignments.map(x=>x.projectId);
+ }
+ private async scope(tx:Tx,key:ResourceKey,a:Actor){
+  const org={orgId:a.orgId};if(a.role!=='WORKER')return org;
+  if(!a.workerId)throw denied();
+  const ids=await this.projectIds(tx,a);
+  if(key==='workers')return {...org,id:a.workerId};
+  if(key==='rates')return {...org,status:'ACTIVE'};
+  if(key==='projects')return {...org,id:{in:ids}};
+  if(key==='locations')return {...org,projectId:{in:ids}};
+  if(key==='qualifications')return {...org,workerId:a.workerId};
+  if(key==='assignments')return {...org,workerId:a.workerId};
+  if(resources[key].worker==='own'||resources[key].worker==='create')return {...org,workerId:a.workerId,projectId:{in:ids}};
+  throw denied();
+ }
+ async list(key:ResourceKey,a:Actor,offset=0,limit=100){
+  const where=await this.scope(this.db,key,a);
+  const delegate=model(this.db,key);
+  const [items,total]=await Promise.all([delegate.findMany({where,select:select(key),orderBy:{createdAt:'desc'},skip:offset,take:limit}),delegate.count({where})]);
+  if(a.role==='WORKER'&&key==='projects')for(const item of items)delete item.contractValue;
+  return {items,total,offset,limit};
+ }
+ async one(tx:Tx,key:ResourceKey,a:Actor,id:string){
+  const row=await model(tx,key).findFirst({where:{...await this.scope(tx,key,a),id},select:select(key)});
+  if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;return row;
+ }
+ async get(key:ResourceKey,a:Actor,id:string){return this.one(this.db,key,a,id);}
+ async formOptions(key:ResourceKey,a:Actor){
+  const values:Record<string,{id:string;label:string}[]>={};
+  await Promise.all(resources[key].fields.filter(f=>f.ref).map(async f=>{
+   try{const rows=await this.list(f.ref!,a,0,200);
+    values[f.key]=rows.items.map(row=>({id:row.id,label:String(row.name??row.code??row.activity??row.id)}));
+   }catch(e){if(!(e instanceof ForbiddenException))throw e;values[f.key]=[];}
+  }));return values;
+ }
+ private async audit(tx:Tx,a:Actor,key:ResourceKey,id:string,action:string,detail:Record<string,any>={}){
+  await tx.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:key,recordId:id,action,detail:detail as Prisma.InputJsonValue}});
+ }
+ private async validateRelations(tx:Tx,key:ResourceKey,a:Actor,data:Record<string,any>,id?:string){
+  for(const f of resources[key].fields.filter(f=>f.ref)){
+   if(!data[f.key])continue;
+   const related=await model(tx,f.ref!).findFirst({where:{id:data[f.key],orgId:a.orgId},select:select(f.ref!)});
+   if(!related)throw new BadRequestException(f.label+' is invalid.');
+   if(f.ref==='locations'&&data.projectId&&related.projectId!==data.projectId)throw new BadRequestException('Location must belong to the selected project.');
+   if(f.ref==='tasks'&&data.projectId&&related.projectId!==data.projectId)throw new BadRequestException('Task must belong to the selected project.');
+   if(key==='locations'&&f.key==='parentId'){
+    const priority:Record<string,string[]>={Building:[],Floor:['Building'],Unit:['Floor'],'Common area':['Floor','Building']};
+    if(related.id===id||!priority[data.kind]?.includes(related.kind))throw new BadRequestException('Invalid parent location type.');
+   }
+  }
+  if(key==='locations'&&data.kind!=='Building'&&!data.parentId)throw new BadRequestException('Select a parent location.');
+  if(key==='locations'&&data.kind==='Building'&&data.parentId)throw new BadRequestException('A building cannot have a parent.');
+  if(a.role==='WORKER'&&data.projectId&&!(await this.projectIds(tx,a)).includes(data.projectId))throw denied();
+  if(key==='projects'&&data.endDate<data.startDate)throw new BadRequestException('Target completion must follow start date.');
+  if(key==='qualifications'&&data.expires&&data.expires<data.issued)throw new BadRequestException('Expiry must follow issue date.');
+  if(['tasks','progress'].includes(key)&&n(data.completedQty)>n(data.targetQty))throw new BadRequestException('Completed quantity exceeds target.');
+  if(key==='purchase-orders'&&n(data.receivedQty)>n(data.quantity))throw new BadRequestException('Received quantity exceeds order quantity.');
+ }
+ private async derived(tx:Tx,key:ResourceKey,a:Actor,input:Record<string,any>,old?:Row){
+  const data={...input};const all={...old,...data};
+  if(key==='timesheets'){
+   if(all.payMode==='HOURLY'){
+    if(n(all.hours)<=0)throw new BadRequestException('Hours must be greater than zero.');
+    if(a.role==='WORKER'){
+     const worker=await tx.worker.findUnique({where:{id_orgId:{id:all.workerId,orgId:a.orgId}}});
+     if(!worker)throw denied();
+     data.rate=worker.hourlyRate;
+    }
+    data.quantity=0;data.rateId=null;
+   }else{
+    if(n(all.quantity)<=0||!all.rateId)throw new BadRequestException('Piecework requires a positive quantity and a trade rate.');
+    const rate=await tx.rate.findUnique({where:{id_orgId:{id:all.rateId,orgId:a.orgId}}});
+    if(!rate||rate.payMode!=='PIECEWORK'||rate.status!=='ACTIVE')throw new BadRequestException('Select an active piecework rate.');
+    data.rate=rate.rate;data.hours=0;
+   }
+   data.amountCents=calculateCents(all.payMode==='HOURLY'?n(data.hours??all.hours):n(data.quantity??all.quantity),n(data.rate??all.rate));
+  }
+  if(key==='material-usage'||key==='purchase-orders'){
+   if(n(all.quantity)<=0)throw new BadRequestException('Quantity must be greater than zero.');
+   data.amountCents=calculateCents(n(all.quantity),n(all.unitCost));
+  }
+  return data;
+ }
+ async create(key:ResourceKey,a:Actor,body:unknown){
+  const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
+  if(a.role==='WORKER'&&resources[key].worker!=='create')throw denied();
+  const raw={...parsed.data};if(a.role==='WORKER'){if(!a.workerId)throw denied();raw.workerId=a.workerId;}
+  const data=validateFields(key,raw);
+  if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
+  return this.db.$transaction(async tx=>{
+   await this.validateRelations(tx,key,a,data);
+   const resolved=await this.derived(tx,key,a,data);
+   const row=await model(tx,key).create({data:{...resolved,orgId:a.orgId,createdBy:a.id},select:select(key)});
+   await this.audit(tx,a,key,row.id,'CREATE');return row;
+  });
+ }
+ async update(key:ResourceKey,a:Actor,id:string,body:unknown){
+  const parsed=fieldInput.parse(body);if(!parsed.version)throw new BadRequestException('Record version is required.');
+  const data=validateFields(key,parsed.data,true);
+  return this.db.$transaction(async tx=>{
+   const old=await this.one(tx,key,a,id);
+   if(old.version!==parsed.version)throw new ConflictException('This record was edited elsewhere. Refresh and try again.');
+   if(key==='purchase-orders'&&('receivedQty'in data)&&n(data.receivedQty)!==n(old.receivedQty))throw new BadRequestException('Use the receive delivery action.');
+   if(['timesheets','safety','purchase-orders'].includes(key)&&!['DRAFT','RETURNED'].includes(old.status))throw new ConflictException('Submitted or approved records are locked.');
+   if(a.role==='WORKER'){
+    if(resources[key].worker==='create'){delete data.workerId;if(key==='timesheets')delete data.rate;}
+    else if(['tasks','work-orders'].includes(key)){
+     if(!['OPEN','IN_PROGRESS'].includes(old.status)||Object.keys(data).some(f=>!['notes','completedQty'].includes(f)))throw denied();
+    }else throw denied();
+   }
+   await this.validateRelations(tx,key,a,{...old,...data},id);
+   const resolved=await this.derived(tx,key,a,data,old);
+   const changed=await model(tx,key).updateMany({where:{id,orgId:a.orgId,version:old.version},data:{...resolved,version:{increment:1}}});
+   if(changed.count!==1)throw new ConflictException('Record changed. Refresh and try again.');
+   await this.audit(tx,a,key,id,'UPDATE',{fields:Object.keys(data)});return this.one(tx,key,a,id);
+  });
+ }
+ async transition(key:ResourceKey,a:Actor,id:string,body:unknown){
+  const p=z.object({status:z.string().max(40),version,note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional()}).strict().parse(body);
+  return this.db.$transaction(async tx=>{
+   const old=await this.one(tx,key,a,id);
+   if(old.version!==p.version)throw new ConflictException('Record changed. Refresh and try again.');
+   if(!mayTransition(key,old.status,p.status,a.role))throw new ConflictException('This status change is not available.');
+   const update:Record<string,any>={status:p.status,version:{increment:1},decisionNote:p.note??null};
+   if(p.status==='RETURNED'&&!p.note)throw new BadRequestException('Provide a reason for returning this record.');
+   if(p.status==='APPROVED'){
+    if(a.workerId&&old.workerId===a.workerId)throw denied();
+    update.approvedAt=new Date();update.approvedBy=a.id;
+   }
+   if(key==='safety'&&p.status==='SUBMITTED'){
+    if(!old.acknowledged||!old.inspection||!old.hazards?.trim()||!old.controls?.trim())throw new BadRequestException('Complete hazards, controls, inspections and acknowledgement before signing.');
+    if(a.role==='WORKER'&&a.workerId!==old.workerId)throw denied();
+    update.signedAt=new Date();
+   }
+   if(key==='purchase-orders'&&['PART_RECEIVED','RECEIVED'].includes(p.status)){
+    if(p.receivedQty===undefined||p.receivedQty<=n(old.receivedQty)||p.receivedQty>n(old.quantity))throw new BadRequestException('Enter a valid cumulative received quantity.');
+    if((p.status==='RECEIVED')!==(p.receivedQty===n(old.quantity)))throw new BadRequestException('Receiving status must match the ordered quantity.');
+    update.receivedQty=p.receivedQty;
+   }
+   if(key==='tasks'&&p.status==='COMPLETE'&&n(old.targetQty)>0&&n(old.completedQty)<n(old.targetQty))throw new BadRequestException('Record the completed target quantity before closing.');
+   const changed=await model(tx,key).updateMany({where:{id,orgId:a.orgId,version:old.version},data:update});
+   if(changed.count!==1)throw new ConflictException('Record changed. Refresh and try again.');
+   await this.audit(tx,a,key,id,'TRANSITION',{from:old.status,to:p.status,note:p.note??''});
+   return this.one(tx,key,a,id);
+  });
+ }
+ async upload(a:Actor,id:string,body:unknown){
+  const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version}).strict().parse(body);
+  const bytes=Buffer.from(p.base64,'base64');
+  const valid=p.mimeType==='application/pdf'?bytes.subarray(0,5).toString()==='%PDF-':p.mimeType==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):p.mimeType==='image/jpeg'?bytes[0]===255&&bytes[1]===216:bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
+  if(!valid||bytes.length>5*1024*1024)throw new BadRequestException('Choose a valid PDF, JPEG, PNG or WebP file, up to 5 MB.');
+  return this.db.$transaction(async tx=>{
+   const old=await this.one(tx,'documents',a,id);
+   if(old.version!==p.version)throw new ConflictException('Record changed.');
+   const changed=await tx.document.updateMany({where:{id,orgId:a.orgId,version:old.version},data:{fileName:p.fileName.replace(/[^\w. -]/g,'_'),mimeType:p.mimeType,attachment:new Uint8Array(bytes),version:{increment:1}}});
+   if(changed.count!==1)throw new ConflictException('Record changed.');
+   await this.audit(tx,a,'documents',id,'UPLOAD');return this.one(tx,'documents',a,id);
+  });
+ }
+ async download(a:Actor,id:string,res:Response){
+  await this.one(this.db,'documents',a,id);
+  const row=await this.db.document.findUnique({where:{id_orgId:{id,orgId:a.orgId}},select:{fileName:true,mimeType:true,attachment:true}});
+  if(!row?.attachment)throw new NotFoundException('Attachment not found.');
+  res.setHeader('Content-Type','application/octet-stream');res.attachment(row.fileName||'attachment');res.send(Buffer.from(row.attachment));
+ }
+}
+function keyOf(key:string){if(!isResource(key))throw new NotFoundException('Resource not found.');return key;}
+@Controller('records') @UseGuards(SessionGuard)
+export class RecordController{
+ constructor(@Inject(RecordService)private service:RecordService){}
+ @Get(':resource') list(@Req()r:AuthedRequest,@Param('resource')k:string,@Query('offset')offset='0',@Query('limit')limit='100'){
+  return this.service.list(keyOf(k),r.actor,z.coerce.number().int().min(0).max(100000).parse(offset),z.coerce.number().int().min(1).max(200).parse(limit));
+ }
+ @Get(':resource/options') options(@Req()r:AuthedRequest,@Param('resource')k:string){return this.service.formOptions(keyOf(k),r.actor);}
+ @Get(':resource/:id') one(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.get(keyOf(k),r.actor,id);}
+ @Post(':resource') create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){return this.service.create(keyOf(k),r.actor,body);}
+ @Patch(':resource/:id') update(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){return this.service.update(keyOf(k),r.actor,id,body);}
+ @Post(':resource/:id/transition') transition(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){return this.service.transition(keyOf(k),r.actor,id,body);}
+ @Post('documents/:id/attachment') upload(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){return this.service.upload(r.actor,id,body);}
+ @Get('documents/:id/attachment') download(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.download(r.actor,id,res);}
+}

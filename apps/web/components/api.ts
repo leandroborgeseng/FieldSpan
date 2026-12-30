@@ -1,0 +1,16 @@
+export class ApiError extends Error{constructor(message:string,public status:number){super(message);}}
+let refreshing:Promise<boolean>|null=null;
+async function refresh(){if(!refreshing)refreshing=fetch('/api/auth/refresh',{method:'POST',credentials:'same-origin'}).then(r=>r.ok).catch(()=>false).finally(()=>{refreshing=null;});return refreshing;}
+export async function api<T=any>(path:string,init:RequestInit={},retry=true):Promise<T>{
+ const response=await fetch('/api'+path,{...init,credentials:'same-origin',headers:{'Content-Type':'application/json',...init.headers},cache:'no-store'});
+ if(response.status===401&&retry&&!path.startsWith('/auth/login')&&await refresh())return api<T>(path,init,false);
+ if(!response.ok){const body=await response.json().catch(()=>({}));throw new ApiError(Array.isArray(body.message)?body.message.join('; '):body.message||'Request failed. Check your connection.',response.status);}
+ return response.json() as Promise<T>;
+}
+export const post=(path:string,data:unknown)=>api(path,{method:'POST',body:JSON.stringify(data)});
+export const patch=(path:string,data:unknown)=>api(path,{method:'PATCH',body:JSON.stringify(data)});
+export const message=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
+export const today=()=>new Date().toISOString().slice(0,10);
+export type Actor={id:string;orgId:string;name:string;email:string;role:'ADMIN'|'MANAGER'|'WORKER';workerId:string|null;organisation:{name:string;province:string;timezone:string;currency:string;language:string}};
+export type Row=Record<string,any>&{id:string;version:number};
+export type Options=Record<string,{id:string;label:string}[]>;

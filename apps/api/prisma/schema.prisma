@@ -1,0 +1,583 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  WORKER
+}
+
+model Organisation {
+  id                      String             @id @default(cuid())
+  name                    String
+  province                String             @default("Ontario")
+  timezone                String             @default("America/Toronto")
+  currency                String             @default("CAD")
+  language                String             @default("en-CA")
+  createdAt               DateTime           @default(now())
+  users                   User[]
+  logs                    AuditLog[]
+  clientRecords           Client[]
+  projectRecords          Project[]
+  locationRecords         Location[]
+  workerRecords           Worker[]
+  crewRecords             Crew[]
+  assignmentRecords       Assignment[]
+  qualificationRecords    Qualification[]
+  rateRecords             Rate[]
+  timesheetRecords        Timesheet[]
+  taskRecords             Task[]
+  workOrderRecords        WorkOrder[]
+  materialRecords         Material[]
+  materialUsageRecords    MaterialUsage[]
+  supplierRecords         Supplier[]
+  purchaseOrderRecords    PurchaseOrder[]
+  safetyAssessmentRecords SafetyAssessment[]
+  incidentRecords         Incident[]
+  progressRecordRecords   ProgressRecord[]
+  documentRecords         Document[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  email        String       @unique
+  name         String
+  passwordHash String
+  role         Role
+  active       Boolean      @default(true)
+  workerId     String?
+  worker       Worker?      @relation(fields: [workerId, orgId], references: [id, orgId])
+  sessions     Session[]
+  createdAt    DateTime     @default(now())
+
+  @@index([orgId])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  actorId      String
+  action       String
+  resource     String
+  recordId     String
+  detail       Json?
+  createdAt    DateTime     @default(now())
+
+  @@index([orgId, createdAt])
+}
+
+model Client {
+  id                     String       @id @default(cuid())
+  orgId                  String
+  organisation           Organisation @relation(fields: [orgId], references: [id])
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  createdBy              String
+  version                Int          @default(1)
+  name                   String
+  contact                String?
+  email                  String?
+  phone                  String?
+  city                   String
+  province               String
+  status                 String
+  notes                  String?
+  linkedProject_clientId Project[]    @relation("Project_clientId")
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Project {
+  id                               String             @id @default(cuid())
+  orgId                            String
+  organisation                     Organisation       @relation(fields: [orgId], references: [id])
+  createdAt                        DateTime           @default(now())
+  updatedAt                        DateTime           @updatedAt
+  createdBy                        String
+  version                          Int                @default(1)
+  name                             String
+  code                             String
+  clientId                         String?
+  client                           Client?            @relation("Project_clientId", fields: [clientId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  city                             String
+  province                         String
+  manager                          String?
+  startDate                        String
+  endDate                          String
+  contractValue                    Decimal            @db.Decimal(20, 4)
+  units                            String
+  status                           String
+  notes                            String?
+  linkedLocation_projectId         Location[]         @relation("Location_projectId")
+  linkedAssignment_projectId       Assignment[]       @relation("Assignment_projectId")
+  linkedTimesheet_projectId        Timesheet[]        @relation("Timesheet_projectId")
+  linkedTask_projectId             Task[]             @relation("Task_projectId")
+  linkedWorkOrder_projectId        WorkOrder[]        @relation("WorkOrder_projectId")
+  linkedMaterialUsage_projectId    MaterialUsage[]    @relation("MaterialUsage_projectId")
+  linkedPurchaseOrder_projectId    PurchaseOrder[]    @relation("PurchaseOrder_projectId")
+  linkedSafetyAssessment_projectId SafetyAssessment[] @relation("SafetyAssessment_projectId")
+  linkedIncident_projectId         Incident[]         @relation("Incident_projectId")
+  linkedProgressRecord_projectId   ProgressRecord[]   @relation("ProgressRecord_projectId")
+  linkedDocument_projectId         Document[]         @relation("Document_projectId")
+
+  @@unique([id, orgId])
+  @@unique([orgId, code])
+  @@index([orgId, createdAt])
+}
+
+model Location {
+  id                                String             @id @default(cuid())
+  orgId                             String
+  organisation                      Organisation       @relation(fields: [orgId], references: [id])
+  createdAt                         DateTime           @default(now())
+  updatedAt                         DateTime           @updatedAt
+  createdBy                         String
+  version                           Int                @default(1)
+  projectId                         String
+  project                           Project            @relation("Location_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  kind                              String
+  parentId                          String?
+  parent                            Location?          @relation("Location_parentId", fields: [parentId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  name                              String
+  area                              Decimal            @db.Decimal(20, 4)
+  unit                              String
+  notes                             String?
+  linkedLocation_parentId           Location[]         @relation("Location_parentId")
+  linkedTimesheet_locationId        Timesheet[]        @relation("Timesheet_locationId")
+  linkedTask_locationId             Task[]             @relation("Task_locationId")
+  linkedWorkOrder_locationId        WorkOrder[]        @relation("WorkOrder_locationId")
+  linkedMaterialUsage_locationId    MaterialUsage[]    @relation("MaterialUsage_locationId")
+  linkedSafetyAssessment_locationId SafetyAssessment[] @relation("SafetyAssessment_locationId")
+  linkedProgressRecord_locationId   ProgressRecord[]   @relation("ProgressRecord_locationId")
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Worker {
+  id                              String             @id @default(cuid())
+  orgId                           String
+  organisation                    Organisation       @relation(fields: [orgId], references: [id])
+  createdAt                       DateTime           @default(now())
+  updatedAt                       DateTime           @updatedAt
+  createdBy                       String
+  version                         Int                @default(1)
+  name                            String
+  email                           String?
+  phone                           String?
+  trade                           String
+  crewId                          String?
+  crew                            Crew?              @relation("Worker_crewId", fields: [crewId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  payMode                         String
+  hourlyRate                      Decimal            @db.Decimal(20, 4)
+  status                          String
+  accounts                        User[]
+  linkedCrew_leadId               Crew[]             @relation("Crew_leadId")
+  linkedAssignment_workerId       Assignment[]       @relation("Assignment_workerId")
+  linkedQualification_workerId    Qualification[]    @relation("Qualification_workerId")
+  linkedTimesheet_workerId        Timesheet[]        @relation("Timesheet_workerId")
+  linkedTask_workerId             Task[]             @relation("Task_workerId")
+  linkedWorkOrder_workerId        WorkOrder[]        @relation("WorkOrder_workerId")
+  linkedSafetyAssessment_workerId SafetyAssessment[] @relation("SafetyAssessment_workerId")
+  linkedIncident_workerId         Incident[]         @relation("Incident_workerId")
+  linkedDocument_workerId         Document[]         @relation("Document_workerId")
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Crew {
+  id                  String       @id @default(cuid())
+  orgId               String
+  organisation        Organisation @relation(fields: [orgId], references: [id])
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  createdBy           String
+  version             Int          @default(1)
+  name                String
+  trade               String
+  leadId              String?
+  lead                Worker?      @relation("Crew_leadId", fields: [leadId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  status              String
+  linkedWorker_crewId Worker[]     @relation("Worker_crewId")
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Assignment {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("Assignment_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workerId     String
+  worker       Worker       @relation("Assignment_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  role         String
+  startDate    String
+  status       String
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Qualification {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  workerId     String
+  worker       Worker       @relation("Qualification_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  name         String
+  issued       String
+  expires      String?
+  evidence     String?
+  status       String
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Rate {
+  id                     String       @id @default(cuid())
+  orgId                  String
+  organisation           Organisation @relation(fields: [orgId], references: [id])
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  createdBy              String
+  version                Int          @default(1)
+  code                   String
+  name                   String
+  payMode                String
+  unit                   String
+  rate                   Decimal      @db.Decimal(20, 4)
+  status                 String
+  linkedTimesheet_rateId Timesheet[]  @relation("Timesheet_rateId")
+
+  @@unique([id, orgId])
+  @@unique([orgId, code])
+  @@index([orgId, createdAt])
+}
+
+model Timesheet {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("Timesheet_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workerId     String
+  worker       Worker       @relation("Timesheet_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId   String?
+  location     Location?    @relation("Timesheet_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workDate     String
+  payMode      String
+  hours        Decimal      @db.Decimal(20, 4)
+  quantity     Decimal      @db.Decimal(20, 4)
+  rateId       String?
+  rateCode     Rate?        @relation("Timesheet_rateId", fields: [rateId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  rate         Decimal      @db.Decimal(20, 4)
+  notes        String?
+  status       String       @default("DRAFT")
+  decisionNote String?
+  approvedAt   DateTime?
+  approvedBy   String?
+  amountCents  Decimal      @db.Decimal(20, 0)
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Task {
+  id                    String       @id @default(cuid())
+  orgId                 String
+  organisation          Organisation @relation(fields: [orgId], references: [id])
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  createdBy             String
+  version               Int          @default(1)
+  name                  String
+  projectId             String
+  project               Project      @relation("Task_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId            String?
+  location              Location?    @relation("Task_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workerId              String?
+  worker                Worker?      @relation("Task_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  priority              String
+  dueDate               String
+  targetQty             Decimal      @db.Decimal(20, 4)
+  completedQty          Decimal      @db.Decimal(20, 4)
+  unit                  String
+  notes                 String?
+  status                String       @default("OPEN")
+  decisionNote          String?
+  approvedAt            DateTime?
+  approvedBy            String?
+  linkedDocument_taskId Document[]   @relation("Document_taskId")
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model WorkOrder {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  name         String
+  projectId    String
+  project      Project      @relation("WorkOrder_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workerId     String?
+  worker       Worker?      @relation("WorkOrder_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId   String?
+  location     Location?    @relation("WorkOrder_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  priority     String
+  dueDate      String
+  notes        String?
+  status       String       @default("OPEN")
+  decisionNote String?
+  approvedAt   DateTime?
+  approvedBy   String?
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Material {
+  id                             String          @id @default(cuid())
+  orgId                          String
+  organisation                   Organisation    @relation(fields: [orgId], references: [id])
+  createdAt                      DateTime        @default(now())
+  updatedAt                      DateTime        @updatedAt
+  createdBy                      String
+  version                        Int             @default(1)
+  code                           String
+  name                           String
+  unit                           String
+  unitCost                       Decimal         @db.Decimal(20, 4)
+  status                         String
+  notes                          String?
+  linkedMaterialUsage_materialId MaterialUsage[] @relation("MaterialUsage_materialId")
+  linkedPurchaseOrder_materialId PurchaseOrder[] @relation("PurchaseOrder_materialId")
+
+  @@unique([id, orgId])
+  @@unique([orgId, code])
+  @@index([orgId, createdAt])
+}
+
+model MaterialUsage {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("MaterialUsage_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId   String?
+  location     Location?    @relation("MaterialUsage_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  materialId   String
+  material     Material     @relation("MaterialUsage_materialId", fields: [materialId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workDate     String
+  quantity     Decimal      @db.Decimal(20, 4)
+  unitCost     Decimal      @db.Decimal(20, 4)
+  notes        String?
+  amountCents  Decimal      @db.Decimal(20, 0)
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Supplier {
+  id                             String          @id @default(cuid())
+  orgId                          String
+  organisation                   Organisation    @relation(fields: [orgId], references: [id])
+  createdAt                      DateTime        @default(now())
+  updatedAt                      DateTime        @updatedAt
+  createdBy                      String
+  version                        Int             @default(1)
+  name                           String
+  contact                        String?
+  email                          String?
+  phone                          String?
+  city                           String
+  province                       String
+  status                         String
+  notes                          String?
+  linkedPurchaseOrder_supplierId PurchaseOrder[] @relation("PurchaseOrder_supplierId")
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model PurchaseOrder {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("PurchaseOrder_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  supplierId   String
+  supplier     Supplier     @relation("PurchaseOrder_supplierId", fields: [supplierId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  materialId   String
+  material     Material     @relation("PurchaseOrder_materialId", fields: [materialId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  requiredDate String
+  quantity     Decimal      @db.Decimal(20, 4)
+  unitCost     Decimal      @db.Decimal(20, 4)
+  receivedQty  Decimal      @db.Decimal(20, 4)
+  notes        String?
+  status       String       @default("DRAFT")
+  decisionNote String?
+  approvedAt   DateTime?
+  approvedBy   String?
+  amountCents  Decimal      @db.Decimal(20, 0)
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model SafetyAssessment {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("SafetyAssessment_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workerId     String
+  worker       Worker       @relation("SafetyAssessment_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId   String?
+  location     Location?    @relation("SafetyAssessment_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workDate     String
+  activity     String
+  hazards      String?
+  controls     String?
+  risk         String
+  inspection   Boolean      @default(false)
+  acknowledged Boolean      @default(false)
+  status       String       @default("DRAFT")
+  decisionNote String?
+  approvedAt   DateTime?
+  approvedBy   String?
+  signedAt     DateTime?
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Incident {
+  id               String       @id @default(cuid())
+  orgId            String
+  organisation     Organisation @relation(fields: [orgId], references: [id])
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  createdBy        String
+  version          Int          @default(1)
+  projectId        String
+  project          Project      @relation("Incident_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workDate         String
+  severity         String
+  name             String
+  notes            String?
+  correctiveAction String?
+  workerId         String?
+  worker           Worker?      @relation("Incident_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  dueDate          String?
+  status           String       @default("OPEN")
+  decisionNote     String?
+  approvedAt       DateTime?
+  approvedBy       String?
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model ProgressRecord {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("ProgressRecord_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId   String
+  location     Location     @relation("ProgressRecord_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  trade        String
+  workDate     String
+  targetQty    Decimal      @db.Decimal(20, 4)
+  completedQty Decimal      @db.Decimal(20, 4)
+  unit         String
+  notes        String?
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model Document {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdBy    String
+  version      Int          @default(1)
+  projectId    String
+  project      Project      @relation("Document_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workerId     String?
+  worker       Worker?      @relation("Document_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  taskId       String?
+  task         Task?        @relation("Document_taskId", fields: [taskId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  name         String
+  kind         String
+  revision     String?
+  notes        String?
+  fileName     String?
+  mimeType     String?
+  attachment   Bytes?
+
+  @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}

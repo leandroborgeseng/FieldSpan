@@ -1,0 +1,18 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {calculateCents,mayTransition,validateFields} from './index';
+test('hourly and piecework round to CAD cents',()=>{
+ assert.equal(calculateCents(8,35),28000);
+ assert.equal(calculateCents(1836,0.344),63158);
+ assert.equal(calculateCents(7.5,35),26250);
+});
+test('workers cannot self approve, and approved records cannot be reopened',()=>{
+ assert.equal(mayTransition('timesheets','SUBMITTED','APPROVED','WORKER'),false);
+ assert.equal(mayTransition('timesheets','DRAFT','SUBMITTED','WORKER'),true);
+ assert.equal(mayTransition('timesheets','APPROVED','DRAFT','ADMIN'),false);
+});
+test('reject overposting, impossible dates and invalid quantities',()=>{
+ assert.throws(()=>validateFields('timesheets',{orgId:'other'},true));
+ assert.throws(()=>validateFields('timesheets',{workDate:'2026-02-31'},true));
+ assert.throws(()=>validateFields('timesheets',{hours:25},true));
+});
