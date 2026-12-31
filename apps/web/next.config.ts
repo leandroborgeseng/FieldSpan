@@ -17,6 +17,8 @@ const withSerwist=withSerwistInit({
     {url:'/safety/new',revision},
     {url:'/daily-logs',revision},
     {url:'/daily-logs/new',revision},
+    {url:'/change-orders',revision},
+    {url:'/change-orders/new',revision},
     {url:'/projects',revision},
     {url:'/tasks',revision},
     {url:'/more',revision},

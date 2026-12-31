@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export type Role = 'ADMIN' | 'MANAGER' | 'WORKER';
 export type Field = { key: string; label: string; type: 'text'|'textarea'|'date'|'number'|'money'|'select'|'reference'|'email'|'checkbox'; required?: boolean; choices?: string[]; ref?: ResourceKey; initial?: string|number|boolean|''; min?: number; max?: number; precision?: number; readOnly?: boolean; };
-export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents'|'daily-logs';
+export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents'|'daily-logs'|'change-orders';
 export type ResourceDefinition = { title: string; singular: string; module: string; description: string; fields: Field[]; columns: string[]; worker?: 'read'|'own'|'create'|'project'; statuses?: string[]; transitions?: Record<string,string[]>; };
 const text=(key:string,label:string,required=true):Field=>({key,label,type:'text',required});
 const note=(key='notes',label='Notes'):Field=>({key,label,type:'textarea'});
@@ -20,6 +20,8 @@ const workTransitions={OPEN:['IN_PROGRESS','CANCELLED'],IN_PROGRESS:['OPEN','COM
 const reviewTransitions={DRAFT:['SUBMITTED'],RETURNED:['SUBMITTED'],SUBMITTED:['APPROVED','RETURNED'],APPROVED:[]};
 const dailyLogStatuses=['DRAFT','SUBMITTED','APPROVED','RETURNED','CLOSED'];
 const dailyLogTransitions={DRAFT:['SUBMITTED'],RETURNED:['SUBMITTED'],SUBMITTED:['APPROVED','RETURNED'],APPROVED:['CLOSED'],CLOSED:['DRAFT']};
+const changeOrderStatuses=['DRAFT','SUBMITTED','APPROVED','REJECTED','VOID'];
+const changeOrderTransitions={DRAFT:['SUBMITTED'],SUBMITTED:['APPROVED','REJECTED','VOID'],APPROVED:['VOID'],REJECTED:[],VOID:[]};
 export const resources: Record<ResourceKey,ResourceDefinition>={
  clients:{title:'Builders & clients',singular:'client',module:'Organisation',description:'Manage general contractors, developers and customer contacts.',fields:[text('name','Company name'),text('contact','Contact name',false),{key:'email',label:'Email',type:'email'},text('phone','Phone',false),text('city','City'),select('province','Province',provinces,'Ontario'),select('status','Status',active),note()],columns:['name','contact','city','province','status']},
  projects:{title:'Project portfolio',singular:'project',module:'Projects',description:'Manage worksites, schedules, budgets and responsible managers.',worker:'read',fields:[text('name','Project name'),text('code','Reference'),ref('clientId','Builder / client','clients',false),text('city','City'),select('province','Province',provinces,'Ontario'),text('manager','Project manager',false),date('startDate','Start date'),date('endDate','Target completion'),money('contractValue','Contract value (CAD)'),select('units','Measurement',['Imperial','Metric']),select('status','Status',['ACTIVE','ON_HOLD','COMPLETE','ARCHIVED']),note()],columns:['name','code','city','manager','contractValue','status']},
@@ -59,6 +61,12 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
   text('photoCaption','Photo caption',false),
   text('supervisorSignature','Supervisor signature',false),
  ],columns:['workDate','projectId','locationId','authorName','weatherSource','weatherSummary','status'],statuses:dailyLogStatuses,transitions:dailyLogTransitions},
+ 'change-orders':{title:'Change orders',singular:'change order',module:'Projects',description:'Record contract changes with line items, schedule impact and approval workflow.',fields:[
+  ref('projectId','Project','projects'),
+  text('title','Title'),
+  note('description','Description'),
+  num('scheduleImpactDays','Schedule impact (days)',0,3650,0),
+ ],columns:['coNumber','title','projectId','priceTotalCents','scheduleImpactDays','status','authorName'],statuses:changeOrderStatuses,transitions:changeOrderTransitions},
 };
 export const resourceKeys=Object.keys(resources) as ResourceKey[];
 export const isResource=(key:string):key is ResourceKey=>Object.prototype.hasOwnProperty.call(resources,key);
@@ -99,6 +107,7 @@ export function mayTransition(key:ResourceKey,from:string,to:string,role:Role):b
  if(!resources[key].transitions?.[from]?.includes(to))return false;
  if(role==='WORKER'){
   if(key==='daily-logs')return to==='SUBMITTED';
+  if(key==='change-orders')return false;
   return ((key==='timesheets'||key==='safety')&&to==='SUBMITTED') || ((key==='tasks'||key==='work-orders')&&['OPEN','IN_PROGRESS','COMPLETE'].includes(to));
  }
  return true;

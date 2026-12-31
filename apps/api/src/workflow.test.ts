@@ -27,13 +27,14 @@ test('batch summary counts successes and failures',()=>{
   assert.equal(summary.failed,1);
 });
 
-test('unified approval tabs expose timesheets, POs, JHAs and daily logs with counters',()=>{
-  const tabs=approvalTabs({timesheets:4,purchaseOrders:2,safety:1,dailyLogs:3});
-  assert.deepEqual(tabs.map(t=>t.key),['timesheets','purchase-orders','safety','daily-logs']);
+test('unified approval tabs expose timesheets, POs, JHAs, daily logs and change orders with counters',()=>{
+  const tabs=approvalTabs({timesheets:4,purchaseOrders:2,safety:1,dailyLogs:3,changeOrders:5});
+  assert.deepEqual(tabs.map(t=>t.key),['timesheets','purchase-orders','safety','daily-logs','change-orders']);
   assert.equal(tabs[0].count,4);
   assert.equal(tabs[1].count,2);
   assert.equal(tabs[2].count,1);
   assert.equal(tabs[3].count,3);
+  assert.equal(tabs[4].count,5);
 });
 
 test('PO numbers format as readable codes',()=>{

@@ -25,7 +25,13 @@ export function readVisibleColumns(listKey:string,all:string[]):string[]{
     const parsed=JSON.parse(raw) as string[];
     if(!Array.isArray(parsed))return all;
     const kept=parsed.filter(c=>all.includes(c));
-    return kept.length?kept:all;
+    // Migrate saved prefs: newly added schema columns appear as visible.
+    const missing=all.filter(c=>!kept.includes(c));
+    const merged=kept.length?[...kept,...missing]:all;
+    if(missing.length&&kept.length){
+      try{localStorage.setItem(COLUMNS_PREFIX+listKey,JSON.stringify(merged));}catch{/* ignore */}
+    }
+    return merged.length?merged:all;
   }catch{return all;}
 }
 export function writeVisibleColumns(listKey:string,cols:string[]){
@@ -52,4 +58,4 @@ export function sortRows<T extends Record<string,unknown>>(rows:T[],sort:SortSta
   return copy;
 }
 
-export const NUMERIC_COLUMNS=new Set(['hours','quantity','rate','amountCents','contractValue','unitCost','targetQty','completedQty','area','receivedQty','poNumber']);
+export const NUMERIC_COLUMNS=new Set(['hours','quantity','rate','amountCents','contractValue','unitCost','targetQty','completedQty','area','receivedQty','poNumber','coNumber','priceTotalCents','costTotalCents','scheduleImpactDays']);

@@ -43,6 +43,8 @@ model Organisation {
   progressRecordRecords   ProgressRecord[]
   documentRecords         Document[]
   dailyLogRecords         DailyLog[]
+  changeOrderRecords      ChangeOrder[]
+  contractValueHistory    ProjectContractValueHistory[]
   idempotencyRecords      IdempotencyRecord[]
   workflowEvents          WorkflowEvent[]
 }
@@ -179,6 +181,8 @@ model Project {
   linkedProgressRecord_projectId   ProgressRecord[]   @relation("ProgressRecord_projectId")
   linkedDocument_projectId         Document[]         @relation("Document_projectId")
   linkedDailyLog_projectId         DailyLog[]         @relation("DailyLog_projectId")
+  linkedChangeOrder_projectId      ChangeOrder[]      @relation("ChangeOrder_projectId")
+  linkedContractHistory_projectId  ProjectContractValueHistory[] @relation("ProjectContractValueHistory_projectId")
 
   @@unique([id, orgId])
   @@unique([orgId, code])
@@ -664,5 +668,55 @@ model DailyLog {
 
   @@unique([id, orgId])
   @@unique([orgId, projectId, workDate])
+  @@index([orgId, createdAt])
+}
+
+model ChangeOrder {
+  id                  String       @id @default(cuid())
+  orgId               String
+  organisation        Organisation @relation(fields: [orgId], references: [id])
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  createdBy           String
+  version             Int          @default(1)
+  projectId           String
+  project             Project      @relation("ChangeOrder_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  coNumber            Int
+  title               String
+  description         String?
+  scheduleImpactDays  Int          @default(0)
+  lines               Json
+  costTotalCents      Decimal      @db.Decimal(20, 0)
+  priceTotalCents     Decimal      @db.Decimal(20, 0)
+  attachments         Json?
+  status              String       @default("DRAFT")
+  decisionNote        String?
+  approvedAt          DateTime?
+  approvedBy          String?
+  contractHistory     ProjectContractValueHistory[] @relation("ProjectContractValueHistory_changeOrderId")
+
+  @@unique([id, orgId])
+  @@unique([orgId, projectId, coNumber])
+  @@index([orgId, createdAt])
+  @@index([orgId, status])
+}
+
+model ProjectContractValueHistory {
+  id            String       @id @default(cuid())
+  orgId         String
+  organisation  Organisation @relation(fields: [orgId], references: [id])
+  projectId     String
+  project       Project      @relation("ProjectContractValueHistory_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  changeOrderId String?
+  changeOrder   ChangeOrder? @relation("ProjectContractValueHistory_changeOrderId", fields: [changeOrderId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  actorId       String
+  actorName     String
+  action        String
+  fromCents     Decimal      @db.Decimal(20, 0)
+  toCents       Decimal      @db.Decimal(20, 0)
+  note          String?
+  createdAt     DateTime     @default(now())
+
+  @@index([orgId, projectId, createdAt])
   @@index([orgId, createdAt])
 }

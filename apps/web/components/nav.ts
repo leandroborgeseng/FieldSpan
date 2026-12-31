@@ -1,5 +1,5 @@
 import type {LucideIcon} from 'lucide-react';
-import {LayoutDashboard,Building2,Users,Clock3,ClipboardList,Boxes,ShoppingCart,ShieldCheck,TrendingUp,FolderOpen,Wallet,Settings,BarChart3,HardHat,CheckSquare,NotebookPen} from 'lucide-react';
+import {LayoutDashboard,Building2,Users,Clock3,ClipboardList,Boxes,ShoppingCart,ShieldCheck,TrendingUp,FolderOpen,Wallet,Settings,BarChart3,HardHat,CheckSquare,NotebookPen,FileDiff} from 'lucide-react';
 import type {Actor} from './api';
 
 export type BottomItem={key:string;labelKey:string;path:string;icon:LucideIcon};
@@ -34,6 +34,7 @@ export function moreItemsFor(role:Actor['role']):MoreItem[]{
     {labelKey:'nav.workOrders',path:'/work-orders',icon:ClipboardList,group:'field'},
     {labelKey:'nav.safety',path:'/safety',icon:ShieldCheck,group:'field',roles:['ADMIN','MANAGER']},
     {labelKey:'nav.dailyLogs',path:'/daily-logs',icon:NotebookPen,group:'field'},
+    {labelKey:'nav.changeOrders',path:'/change-orders',icon:FileDiff,group:'office',roles:['ADMIN','MANAGER']},
     {labelKey:'nav.incidents',path:'/incidents',icon:ShieldCheck,group:'field',roles:['ADMIN','MANAGER']},
     {labelKey:'nav.materialUsage',path:'/material-usage',icon:Boxes,group:'field',roles:['WORKER']},
     {labelKey:'nav.materials',path:'/materials',icon:Boxes,group:'office',roles:['ADMIN','MANAGER']},
@@ -61,7 +62,7 @@ export function pageTitleKey(path:string):string{
     calendar:'nav.calendar',board:'nav.board','work-orders':'nav.workOrders',schedule:'nav.schedule',
     locations:'nav.locations',clients:'nav.clients',crews:'nav.crews',assignments:'nav.assignments',
     qualifications:'nav.qualifications',rates:'nav.rates','material-usage':'nav.materialUsage',
-    suppliers:'nav.suppliers',incidents:'nav.incidents','daily-logs':'nav.dailyLogs',more:'nav.more',
+    suppliers:'nav.suppliers',incidents:'nav.incidents','daily-logs':'nav.dailyLogs','change-orders':'nav.changeOrders',more:'nav.more',
   };
   const root=path.split('/').filter(Boolean)[0]??'';
   return map[root]??'nav.overview';

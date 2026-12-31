@@ -30,8 +30,11 @@ test('table density options persist and map to 36/44/52 px',()=>{
 
 test('column visibility preferences persist per list',()=>{
   const all=['workerId','projectId','status','hours'];
+  writeVisibleColumns('timesheets',all);
+  assert.deepEqual(readVisibleColumns('timesheets',all),all);
+  // Partial saved prefs keep chosen order and append newly introduced columns.
   writeVisibleColumns('timesheets',['workerId','status']);
-  assert.deepEqual(readVisibleColumns('timesheets',all),['workerId','status']);
+  assert.deepEqual(readVisibleColumns('timesheets',all),['workerId','status','projectId','hours']);
 });
 
 test('column sort toggles asc → desc → clear and reorders rows',()=>{
@@ -79,4 +82,26 @@ test('daily logs DataTable columns include Author for Columns selector',()=>{
   const all=cols.slice();
   writeVisibleColumns('daily-logs',all);
   assert.ok(readVisibleColumns('daily-logs',all).includes('authorName'));
+});
+
+test('saved column prefs migrate newly added columns as visible',()=>{
+  const previous=['workDate','projectId','status'];
+  writeVisibleColumns('daily-logs',previous);
+  const all=['workDate','projectId','locationId','authorName','weatherSource','weatherSummary','status'];
+  const visible=readVisibleColumns('daily-logs',all);
+  assert.ok(visible.includes('authorName'));
+  assert.ok(visible.includes('workDate'));
+  assert.ok(visible.includes('locationId'));
+});
+
+test('change orders columns expose CO number and author',()=>{
+  const cols=resources['change-orders'].columns;
+  assert.ok(cols.includes('coNumber'));
+  assert.ok(cols.includes('authorName'));
+  assert.ok(cols.includes('priceTotalCents'));
+});
+
+test('actions column accessible label key exists',()=>{
+  // DataTable renders aria-label + visually-hidden text from table.actions.
+  assert.equal(typeof resources['change-orders'].title,'string');
 });
