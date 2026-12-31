@@ -2,10 +2,12 @@ import {BadRequestException,Body,Controller,Get,Inject,Param,Patch,Post,Query,Re
 import {z} from 'zod';
 import type {Response} from 'express';
 import {dollarsToCents,provinces} from '@fieldspan/domain';
+import {ENABLED_LOCALES,isEnabledLocale,normalizeLocale} from '@fieldspan/i18n';
 import {Db} from './db';
 import {alertFor,committedPoCents,receivedPoCents,type JobCostAlert} from './job-costing';
 import {hashPassword,requireAdmin,requireManager,SessionGuard,type AuthedRequest} from './security';
 import {actorLocale,payrollCsvHeaders} from './locale';
+import {API_ERROR_CODES,bad} from './api-error';
 const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true,locale:true} as const;
 const date=(v:Date)=>v.toISOString().slice(0,10);
 const sum=(rows:{amountCents:unknown}[])=>rows.reduce((total,row)=>total+Number(row.amountCents),0);
@@ -106,7 +108,15 @@ export class WorkspaceController{
  @Patch('settings')
  async settingsUpdate(@Req()r:AuthedRequest,@Body()body:unknown){
   requireAdmin(r.actor);
-  const p=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit']),language:z.enum(['en-CA','fr-CA']).optional()}).strict().parse(body);
+  const raw=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit']),language:z.string().trim().max(16).optional()}).strict().parse(body);
+  // Org language lists follow ENABLED_LOCALES (legacy en-CA → en). Disabled values (fr-CA) are rejected on write.
+  let language=raw.language;
+  if(language!=null){
+    const normalized=normalizeLocale(language)??(language==='en-CA'?'en':null);
+    if(!normalized||!isEnabledLocale(normalized)||!ENABLED_LOCALES.includes(normalized))throw bad(API_ERROR_CODES.VALIDATION_ERROR,'Unsupported locale.');
+    language=normalized;
+  }
+  const p={...raw,language};
   const [org]=await this.db.$transaction([this.db.organisation.update({where:{id:r.actor.orgId},data:p,select:{name:true,province:true,timezone:true,currency:true,language:true}}),this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'UPDATE',resource:'organisation',recordId:r.actor.orgId}})]);
   return org;
  }

@@ -10,8 +10,9 @@ import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} f
 import {assertMutableStatus,buildDailyLogPdf,fetchOpenMeteoWeather,labourFromTimesheets,requireCloseSignature,requireReopenNote,type LabourEntry} from './daily-log';
 import {allocateNextCoNumber,assertMutableChangeOrder,buildChangeOrderPdf,formatCoNumber,normalizeLines,requireRejectOrVoidNote,revisedContractCents,summarizeLines,type ChangeOrderLine} from './change-order';
 import {budgetAmountToCents,buildJobCostPanel,committedPoCents,costCodeDeleteBlocked,jobCostPanelToCsv,nextPoNumberFromMax,receivedPoCents,type JobCostRowInput} from './job-costing';
+import {translate} from '@fieldspan/i18n';
 import {actorLocale,changeOrderPdfLabels,dailyLogPdfLabels,jobCostCsvHeaders} from './locale';
-import {API_ERROR_CODES,bad} from './api-error';
+import {API_ERROR_CODES,bad,conflict,forbidden,notFound} from './api-error';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
@@ -37,7 +38,7 @@ const select=(key:ResourceKey)=>{
 };
 const version=z.number().int().positive();
 const fieldInput=z.object({data:z.record(z.unknown()),version:version.optional()}).strict();
-const denied=()=>new ForbiddenException('You do not have permission for this operation.');
+const denied=()=>forbidden(API_ERROR_CODES.FORBIDDEN,'You do not have permission for this operation.');
 const n=(value:unknown)=>Number(value??0);
 @Injectable()
 export class RecordService{
@@ -328,7 +329,7 @@ export class RecordService{
     return row;
    }catch(e){
     if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='daily-logs'){
-     throw new ConflictException('A daily log already exists for this project and date.');
+     throw conflict(API_ERROR_CODES.DAILY_LOG_DUPLICATE,'A daily log already exists for this project and date.');
     }
     if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='cost-codes'){
      throw new ConflictException('A cost code with this code already exists on the project.');
@@ -495,12 +496,12 @@ export class RecordService{
    projectName:project?.name??'Project',
    projectCode:project?.code??'',
    locationName:location?.name,
-   status:String(row.status),
+   status:translate(locale,'status.'+String(row.status))==='status.'+String(row.status)?String(row.status):translate(locale,'status.'+String(row.status)),
    weatherSource:String(row.weatherSource??'NONE'),
    weatherSummary:row.weatherSummary,
    weatherTempC:row.weatherTempC==null?null:Number(row.weatherTempC),
    weatherNotes:row.weatherNotes,
-   labour,
+   labour:labour.map(e=>({...e,status:translate(locale,'status.'+e.status)==='status.'+e.status?e.status:translate(locale,'status.'+e.status),payMode:e.payMode})),
    labourNotes:row.labourNotes,
    activities:row.activities,
    equipmentReceived:row.equipmentReceived,
@@ -554,9 +555,14 @@ export class RecordService{
    description:row.description,
    projectName:project?.name??'Project',
    projectCode:project?.code??'',
-   status:String(row.status),
+   status:translate(locale,'status.'+String(row.status))==='status.'+String(row.status)?String(row.status):translate(locale,'status.'+String(row.status)),
    scheduleImpactDays:Number(row.scheduleImpactDays??0),
-   lines,
+   lines:lines.map(l=>{
+    const unitRaw=String(l.unit||'each');
+    const unitKey='unit.'+unitRaw;
+    const unitTranslated=translate(locale,unitKey);
+    return {...l,unit:unitTranslated===unitKey?unitRaw:unitTranslated};
+   }),
    costTotalCents:Number(row.costTotalCents??0),
    priceTotalCents:Number(row.priceTotalCents??0),
    authorName:author?.name??author?.email??null,

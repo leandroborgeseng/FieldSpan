@@ -15,15 +15,30 @@ import { AuthController,SessionGuard } from './security';
 import { RecordController,RecordService } from './records';
 import { WorkspaceController } from './workspace';
 
+import {API_ERROR_CODES,withCode} from './api-error';
+
 @Catch()
 class ApiErrors implements ExceptionFilter {
  catch(error:unknown,host:ArgumentsHost){
   const res=host.switchToHttp().getResponse<Response>();
-  if(error instanceof HttpException){const msg=error.getResponse();res.status(error.getStatus()).json(typeof msg==='string'?{message:msg}:msg);return;}
-  if(error instanceof ZodError){res.status(400).json({message:error.issues.map(x=>x.path.join('.')+': '+x.message).join('; ')});return;}
-  if(error instanceof Prisma.PrismaClientKnownRequestError){const status=['P2002','P2003','P2034'].includes(error.code)?409:error.code==='P2025'?404:500;res.status(status).json({message:status===409?'Record conflicts with existing data.':status===404?'Record not found.':'Database request failed.'});return;}
+  if(error instanceof HttpException){
+    const status=error.getStatus();
+    res.status(status).json(withCode(status,error.getResponse()));
+    return;
+  }
+  if(error instanceof ZodError){
+    res.status(400).json({code:API_ERROR_CODES.VALIDATION_ERROR,message:error.issues.map(x=>x.path.join('.')+': '+x.message).join('; ')});
+    return;
+  }
+  if(error instanceof Prisma.PrismaClientKnownRequestError){
+    const status=['P2002','P2003','P2034'].includes(error.code)?409:error.code==='P2025'?404:500;
+    const message=status===409?'Record conflicts with existing data.':status===404?'Record not found.':'Database request failed.';
+    const code=status===409?API_ERROR_CODES.RECORD_CHANGED:status===404?API_ERROR_CODES.NOT_FOUND:API_ERROR_CODES.DATABASE;
+    res.status(status).json({code,message});
+    return;
+  }
   console.error(error instanceof Error?error.message:'Unknown API failure');
-  res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({message:'An unexpected error occurred.'});
+  res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({code:API_ERROR_CODES.INTERNAL_ERROR,message:'An unexpected error occurred.'});
  }
 }
 @Controller('health')
@@ -51,7 +66,7 @@ async function main(){
  app.use((req:Request,res:Response,next:NextFunction)=>{
   res.setHeader('Cache-Control','no-store');
   const origin=req.headers.origin;const allowed=process.env.APP_ORIGIN||'http://localhost:3000';
-  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&origin&&origin!==allowed)return res.status(403).json({message:'Origin not allowed.'});
+  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&origin&&origin!==allowed)return res.status(403).json({code:API_ERROR_CODES.FORBIDDEN,message:'Origin not allowed.'});
   next();
  });
  app.useGlobalFilters(new ApiErrors());

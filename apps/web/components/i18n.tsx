@@ -95,11 +95,14 @@ export function I18nProvider({children,initial,accountLocale}:{children:ReactNod
     formatNumber:(v,o)=>formatNumber(v,locale,o),
     formatRelative:(f,to)=>formatRelative(f,locale,to),
     translateError:(code,fallback,vars)=>{
-      if(!code)return fallback;
-      const key=errorMessageKey(code);
-      const translated=translate(locale,key,vars);
-      if(translated===key)return fallback||translate(locale,'errors.GENERIC');
-      return translated;
+      if(code){
+        const key=errorMessageKey(code);
+        const translated=translate(locale,key,vars);
+        if(translated!==key)return translated;
+      }
+      // Unknown / missing code → generic translated fallback (never leave English API text as primary).
+      const generic=translate(locale,'errors.GENERIC');
+      return generic!=='errors.GENERIC'?generic:(fallback||translate(locale,'errors.UNKNOWN'));
     },
   }),[locale,setLocale]);
 

@@ -4,11 +4,12 @@ import Link from 'next/link';
 import {useRouter,usePathname} from 'next/navigation';
 import {Search,Plus,ArrowLeft,Download,Upload,LayoutGrid,List,CheckCircle2,ClipboardList,Camera,RefreshCw,AlertTriangle} from 'lucide-react';
 import {resources,human,cad,calculateCents,displayDate,mayTransition,type ResourceKey,type Field} from '@fieldspan/domain';
-import {api,post,patch,del,message,today,type Actor,type Row,type Options} from './api';
+import {api,post,patch,del,message,today,ApiError,type Actor,type Row,type Options} from './api';
 import {PageHeader,Card,Button,Badge,Loading,Empty,ErrorBox,Kpi,SkeletonTable} from './ui';
 import {MobileCardList,MobileBoard} from './mobile-cards';
 import {ProjectJobCostSection} from './job-costing-page';
 import {useI18n,statusLabel,fieldLabel,type Locale} from './i18n';
+import {parseLocaleNumber} from '@fieldspan/i18n';
 import {queueCreate,rememberList,offlineList} from './offline/sync';
 import {saveDraft,getDraft} from './offline/db';
 import {buildTimesheetCreatePayload} from './timesheet-payload';
@@ -42,7 +43,7 @@ function resourceDescriptionKey(key:ResourceKey,t:(k:string)=>string){
 }
 type ValueFmt={cad:(n:number)=>string;date:(v:string)=>string;number:(n:number)=>string;yes:string;no:string;unavailable:string};
 const defaultFmt:ValueFmt={cad,date:displayDate,number:n=>n.toLocaleString('en-CA',{maximumFractionDigits:4}),yes:'Yes',no:'No',unavailable:'Unavailable / archived'};
-function valueOf(key:ResourceKey,col:string,row:Record<string,any>,options:Options,fmt:ValueFmt=defaultFmt){
+function valueOf(key:ResourceKey,col:string,row:Record<string,any>,options:Options,fmt:ValueFmt=defaultFmt,locale:Locale='en'){
  const value=row[col];const field=resources[key].fields.find(f=>f.key===col);
  if(col==='poNumber')return typeof value==='number'?'PO-'+String(value).padStart(4,'0'):'—';
  if(col==='coNumber')return typeof value==='number'?'CO-'+String(value).padStart(3,'0'):'—';
@@ -53,13 +54,13 @@ function valueOf(key:ResourceKey,col:string,row:Record<string,any>,options:Optio
  if(field?.type==='date'||col==='createdAt')return fmt.date(String(value));
  if(typeof value==='boolean')return value?fmt.yes:fmt.no;
  if(field?.type==='number')return fmt.number(Number(value));
- if(field?.type==='select')return human(value);
+ if(field?.type==='select')return statusLabel(String(value),locale);
  return String(value);
 }
 const label=(key:ResourceKey,c:string,t:(k:string)=>string=k=>k)=>columnLabel(key,c,t);
-function longDate(value:string){
- try{return new Date(value.length===10?value+'T12:00:00Z':value).toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});}
- catch{return displayDate(value);}
+function longDate(value:string,locale:Locale='en'){
+ try{return new Date(value.length===10?value+'T12:00:00Z':value).toLocaleDateString(locale==='en'?'en-CA':locale,{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});}
+ catch{return displayDate(value,locale==='en'?'en-CA':locale);}
 }
 const emptyCopy=(resource:ResourceKey,t:(k:string)=>string)=>{
  if(resource==='timesheets')return t('empty.timesheets');
@@ -112,7 +113,7 @@ function ReturnModal({open,onClose,onConfirm,busy,mode='return'}:{open:boolean;o
 }
 
 export function ApprovalsPage({actor}:{actor:Actor}){
- const {t,locale,intl,formatCad,formatDate,formatNumber}=useI18n();
+ const {t,locale,intl,formatCad,formatDate,formatNumber,translateError}=useI18n();
  const fmt:ValueFmt={cad:formatCad,date:v=>formatDate(v),number:n=>formatNumber(n,{maximumFractionDigits:4}),yes:t('yes'),no:t('no'),unavailable:t('unavailable')};
  const [tab,setTab]=useState<'timesheets'|'purchase-orders'|'safety'|'daily-logs'|'change-orders'>('timesheets');
  const [data,setData]=useState<{counts:{timesheets:number;purchaseOrders:number;safety:number;dailyLogs:number;changeOrders:number};timesheets:Row[];purchaseOrders:Row[];safety:Row[];dailyLogs:Row[];changeOrders:Row[]}|null>(null);
@@ -140,7 +141,7 @@ export function ApprovalsPage({actor}:{actor:Actor}){
    ]);
    setData(queue);setOptions({timesheets:tsOpt,'purchase-orders':poOpt,safety:sfOpt,'daily-logs':dlOpt,'change-orders':coOpt});
   }catch(e){
-   setError(message(e));
+   setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));
   }finally{setLoading(false);}
  }
  useEffect(()=>{void load();},[]);
@@ -155,7 +156,7 @@ export function ApprovalsPage({actor}:{actor:Actor}){
    const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'APPROVED'}))});
    setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));
    setSelected(new Set());await load();
-  }catch(e){setError(message(e));}finally{setBusy(false);}
+  }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));}finally{setBusy(false);}
  }
  async function returnRows(targets:Row[],note:string){
   setBusy(true);setNotice('');setError('');
@@ -164,7 +165,7 @@ export function ApprovalsPage({actor}:{actor:Actor}){
    const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status,note}))});
    setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));
    setSelected(new Set());setReturnOpen(false);await load();
-  }catch(e){setError(message(e));}finally{setBusy(false);}
+  }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));}finally{setBusy(false);}
  }
  const counts=data?.counts??{timesheets:0,purchaseOrders:0,safety:0,dailyLogs:0,changeOrders:0};
  return <><PageHeader title={t('approvals.title')} description={t('approvals.description')}/>
@@ -184,7 +185,7 @@ export function ApprovalsPage({actor}:{actor:Actor}){
      hrefFor={r=>'/'+resource+'/'+r.id} selectable selectedIds={selected}
      onToggle={id=>setSelected(s=>{const n=new Set(s);if(n.has(id))n.delete(id);else n.add(id);return n;})}
      onToggleAll={(ids,checked)=>setSelected(checked?new Set(ids):new Set())}
-     renderCell={(row,key)=>key==='status'?statusLabel(String(row.status),locale):valueOf(resource,key,row,options[resource]||{})}
+     renderCell={(row,key)=>key==='status'?statusLabel(String(row.status),locale):valueOf(resource,key,row,options[resource]||{},fmt,locale)}
      rowActions={row=>[
       {id:'approve',label:t('action.approve'),tone:'primary',onClick:()=>void approveRows([row as Row])},
       {id:'return',label:resource==='change-orders'?t('co.reject'):t('action.return'),onClick:()=>{setReturnTargets([row as Row]);setReturnOpen(true);}},
@@ -194,7 +195,7 @@ export function ApprovalsPage({actor}:{actor:Actor}){
      const reject=resource==='change-orders';
      return <li key={row.id} className="mobile-card approval-card">
       <div className="mobile-card-row1"><strong>{resource==='change-orders'?('CO-'+String(row.coNumber??'').padStart(3,'0')+' · '+String(row.title||'')):resource==='timesheets'?String(row.workDate):resource==='purchase-orders'?('PO-'+String(row.poNumber??'').padStart(4,'0')):resource==='daily-logs'?String(row.workDate):String(row.activity||row.title||row.id)}</strong><span className="badge badge-rich amber">{statusLabel(String(row.status),locale)}</span></div>
-      <div className="mobile-card-row2">{valueOf(resource,'projectId',row,options[resource]||{})}{row.authorName?(' · '+String(row.authorName)):''}</div>
+      <div className="mobile-card-row2">{valueOf(resource,'projectId',row,options[resource]||{},fmt,locale)}{row.authorName?(' · '+String(row.authorName)):''}</div>
       <div className="mobile-card-row3 approval-card-actions">
        <Button size="sm" disabled={busy} onClick={()=>void approveRows([row as Row])}>{t('action.approve')}</Button>
        <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setReturnTargets([row as Row]);setReturnOpen(true);}}>{reject?t('co.reject'):t('action.return')}</Button>
@@ -214,7 +215,7 @@ export function ApprovalsPage({actor}:{actor:Actor}){
 }
 
 export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:{resource:ResourceKey;actor:Actor;defaultFilter?:string;defaultBoard?:boolean}){
- const {t,locale,intl,formatCad,formatDate,formatNumber}=useI18n();
+ const {t,locale,intl,formatCad,formatDate,formatNumber,translateError}=useI18n();
  const fmt:ValueFmt={cad:formatCad,date:v=>formatDate(v),number:n=>formatNumber(n,{maximumFractionDigits:4}),yes:t('yes'),no:t('no'),unavailable:t('unavailable')};
  const router=useRouter();const pathname=usePathname();
  const initialQs=typeof window!=='undefined'?new URLSearchParams(window.location.search):null;
@@ -234,7 +235,7 @@ export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:
   if(next!==cur)router.replace(next,{scroll:false});
  },[filter,search,pathname,router,defaultFilter]);
  useEffect(()=>{let active=true;setLoading(true);setError('');setFromCache('');Promise.all([api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size),api<Options>('/records/'+resource+'/options')]).then(([r,o])=>{if(active){setData(r.items);setTotal(r.total);setOptions(o);setLastUpdated(new Date().toLocaleTimeString(intl,{hour:'2-digit',minute:'2-digit'}));void rememberList(resource,r);}}).catch(async e=>{if(!active)return;const cached=await offlineList(resource);if(cached?.data&&typeof cached.data==='object'&&cached.data&&'items' in (cached.data as object)){const r=cached.data as {items:Row[];total:number};setData(r.items);setTotal(r.total);setLastUpdated(new Date(cached.updatedAt).toLocaleTimeString(intl,{hour:'2-digit',minute:'2-digit'}));setFromCache(new Date(cached.updatedAt).toLocaleTimeString(intl,{hour:'2-digit',minute:'2-digit'}));setError('');}else setError(humanizeLoadError(message(e),def.title));}).finally(()=>active&&setLoading(false));return ()=>{active=false}},[resource,offset,locale]);
- const visible=useMemo(()=>data.filter(r=>(!filter||r.status===filter)&&(!search||def.columns.some(c=>valueOf(resource,c,r,options,fmt).toLowerCase().includes(search.toLowerCase())))),[data,filter,search,def,resource,options,fmt]);
+ const visible=useMemo(()=>data.filter(r=>(!filter||r.status===filter)&&(!search||def.columns.some(c=>valueOf(resource,c,r,options,fmt,locale).toLowerCase().includes(search.toLowerCase())))),[data,filter,search,def,resource,options,fmt]);
  const columns=def.columns.filter(c=>!(actor.role==='WORKER'&&resource==='projects'&&c==='contractValue')).map(c=>({key:c,label:label(resource,c,t),numeric:NUMERIC_COLUMNS.has(c)}));
  const statuses=def.statuses??def.fields.find(f=>f.key==='status')?.choices??[];
  const canCreate=actor.role!=='WORKER'||def.worker==='create'||def.worker==='project';
@@ -246,14 +247,14 @@ export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:
    const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'APPROVED'}))});
    setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));setSelected(new Set());
    const r=await api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size);setData(r.items);setTotal(r.total);
-  }catch(e){setError(message(e));}finally{setBusy(false);}
+  }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));}finally{setBusy(false);}
  }
  async function returnRows(targets:Row[],note:string){
   setBusy(true);try{
    const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'RETURNED',note}))});
    setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));setSelected(new Set());setReturnOpen(false);
    const r=await api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size);setData(r.items);setTotal(r.total);
-  }catch(e){setError(message(e));}finally{setBusy(false);}
+  }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));}finally{setBusy(false);}
  }
  const singular=resourceSingularKey(resource,t);
  return <><PageHeader title={title} description={description} action={canCreate&&!(defaultFilter==='SUBMITTED')&&<Button asChild><Link href={'/'+resource+'/new'}><Plus size={18}/> {t('editor.new',{name:singular})}</Link></Button>}/>
@@ -265,7 +266,7 @@ export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:
  {loading?<SkeletonTable ariaBusy/>:error?<div className="state-error"><ErrorBox error={error}/><Button variant="outline" onClick={()=>{setOffset(o=>o);setError('');void (async()=>{setLoading(true);try{const [r,o]=await Promise.all([api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size),api<Options>('/records/'+resource+'/options')]);setData(r.items);setTotal(r.total);setOptions(o);setFromCache('');}catch(e){setError(humanizeLoadError(message(e),def.title));}finally{setLoading(false);}})();}}>{t('state.retry')}</Button></div>
  :visible.length===0?<Empty title={searching?t('state.noResults',{q:search||filter}):emptyCopy(resource,t).split('.')[0]} description={searching?t('state.clearFiltersHelp'):emptyCopy(resource,t)} action={searching?<Button variant="outline" onClick={()=>{setSearch('');setFilter(defaultFilter);}}>{t('state.clearFilters')}</Button>:canCreate?<Button asChild><Link href={'/'+resource+'/new'}>{t('editor.new',{name:singular})}</Link></Button>:undefined}/>
  :board&&resource==='tasks'?<>
-  <div className="desktop-board board">{statuses.map(status=><div className="board-column" key={status}><div className="board-head"><Badge value={status}/><b>{visible.filter(r=>r.status===status).length}</b></div>{visible.filter(r=>r.status===status).map(r=><Link className="task-card" key={r.id} href={'/tasks/'+r.id}><strong>{r.name}</strong><small>{valueOf(resource,'projectId',r,options,fmt)}</small><Badge value={r.priority}/><small>{t('mobile.due',{date:valueOf(resource,'dueDate',r,options,fmt)})}</small></Link>)}</div>)}</div>
+  <div className="desktop-board board">{statuses.map(status=><div className="board-column" key={status}><div className="board-head"><Badge value={status}/><b>{visible.filter(r=>r.status===status).length}</b></div>{visible.filter(r=>r.status===status).map(r=><Link className="task-card" key={r.id} href={'/tasks/'+r.id}><strong>{r.name}</strong><small>{valueOf(resource,'projectId',r,options,fmt,locale)}</small><Badge value={r.priority}/><small>{t('mobile.due',{date:valueOf(resource,'dueDate',r,options,fmt,locale)})}</small></Link>)}</div>)}</div>
   <MobileBoard rows={visible} statuses={statuses} options={options}/>
  </>:<>
   <DataTable listKey={resource} columns={columns} rows={visible} ariaLabel={title} hrefFor={r=>'/'+resource+'/'+r.id}
@@ -276,7 +277,7 @@ export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:
     if(key==='status')return <Badge value={row[key]}/>;
     if(key==='risk')return <span className={'badge-rich badge '+(row.risk==='HIGH'?'red':row.risk==='MEDIUM'?'amber':'green')}><AlertTriangle size={12}/> {statusLabel(String(row.risk),locale)}</span>;
     if(resource==='timesheets'&&((row.payMode==='HOURLY'&&key==='quantity')||(row.payMode==='PIECEWORK'&&key==='hours')))return '—';
-    return valueOf(resource,key,row,options,fmt);
+    return valueOf(resource,key,row,options,fmt,locale);
    }}
    rowActions={canApprove?(row)=>{
     const can=row.status==='SUBMITTED'&&mayTransition(resource,'SUBMITTED','APPROVED',actor.role);
@@ -318,8 +319,8 @@ function inputField(resource:ResourceKey,f:Field,values:Record<string,any>,optio
  return <div className={'field '+(f.type==='textarea'?'wide':'')}><label htmlFor={inputId}>{lbl}{f.required&&!disabled&&<span className="required"> *</span>}</label>
  {f.type==='select'||f.type==='reference'?<select {...common} value={values[f.key]} onChange={e=>change(f.key,e.target.value)}><option value="">{t('common.select')}</option>{(f.type==='select'?(f.choices??[]).map(x=>({id:x,label:statusLabel(x,locale)})):options[f.key]??[]).map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select>
  :f.type==='textarea'?<textarea {...common} rows={4} value={values[f.key]} onChange={e=>change(f.key,e.target.value)}/>
- :(f.type==='number'||f.type==='money')&&(f.key==='hours'||f.key==='quantity')?<div className="stepper"><button type="button" aria-label={t('common.decrease')} disabled={disabled} onClick={()=>change(f.key,Math.max(0,Number(values[f.key]||0)-(f.key==='hours'?0.5:1)))}>−</button><input {...common} inputMode="decimal" value={values[f.key]} onChange={e=>change(f.key,e.target.value===''?'':Number(e.target.value))}/><button type="button" aria-label={t('common.increase')} disabled={disabled} onClick={()=>change(f.key,Number(values[f.key]||0)+(f.key==='hours'?0.5:1))}>+</button></div>
- :<input {...common} value={values[f.key]} type={type} inputMode={inputMode} autoComplete={f.type==='email'?'username':f.key==='phone'?'tel':undefined} min={f.min} max={f.max} step={f.type==='number'||f.type==='money'?10**-(f.precision??2):undefined} onChange={e=>change(f.key,f.type==='number'||f.type==='money'?e.target.value===''?'':Number(e.target.value):e.target.value)}/>}
+ :(f.type==='number'||f.type==='money')&&(f.key==='hours'||f.key==='quantity')?<div className="stepper"><button type="button" aria-label={t('common.decrease')} disabled={disabled} onClick={()=>{const cur=parseLocaleNumber(values[f.key],locale)??0;change(f.key,Math.max(0,cur-(f.key==='hours'?0.5:1)));}}>−</button><input {...common} inputMode="decimal" value={values[f.key]===null||values[f.key]===undefined?'':values[f.key]} onChange={e=>change(f.key,e.target.value)}/><button type="button" aria-label={t('common.increase')} disabled={disabled} onClick={()=>{const cur=parseLocaleNumber(values[f.key],locale)??0;change(f.key,cur+(f.key==='hours'?0.5:1));}}>+</button></div>
+ :<input {...common} value={values[f.key]} type={type} inputMode={inputMode} autoComplete={f.type==='email'?'username':f.key==='phone'?'tel':undefined} min={f.min} max={f.max} step={f.type==='number'||f.type==='money'?10**-(f.precision??2):undefined} onChange={e=>change(f.key,e.target.value)}/>}
  {f.type==='date'&&values[f.key]&&<span className="date-hint">{fmt.date(String(values[f.key]))}</span>}</div>;
 }
 function ReadOnlyFields({resource,values,options,locale,fmt}:{resource:ResourceKey;values:Record<string,any>;options:Options;locale:Locale;fmt:ValueFmt}){
@@ -343,13 +344,13 @@ const photoResources=new Set(['safety','incidents','documents','purchase-orders'
 type CoLine={description:string;quantity:number|string;unit:string;unitCost:number|string;unitPrice:number|string;costCodeId?:string|null};
 const emptyLine=():CoLine=>({description:'',quantity:1,unit:'each',unitCost:0,unitPrice:0,costCodeId:''});
 export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string|null;actor:Actor}){
- const {t,locale,intl,formatCad,formatDate,formatNumber}=useI18n();
+ const {t,locale,intl,formatCad,formatDate,formatNumber,translateError}=useI18n();
  const fmt:ValueFmt={cad:formatCad,date:v=>formatDate(v),number:n=>formatNumber(n,{maximumFractionDigits:4}),yes:t('yes'),no:t('no'),unavailable:t('unavailable')};
  const def=resources[resource];
  const singular=resourceSingularKey(resource,t);
  const listTitle=resourceTitleKey(resource,t);const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');const [history,setHistory]=useState<any[]>([]);const [returnOpen,setReturnOpen]=useState(false);const [closeSig,setCloseSig]=useState('');const [reopenOpen,setReopenOpen]=useState(false);const [voidOpen,setVoidOpen]=useState(false);const [deleteOpen,setDeleteOpen]=useState(false);const [lines,setLines]=useState<CoLine[]>([emptyLine()]);const [contract,setContract]=useState<any>(null);const [online,setOnline]=useState(typeof navigator==='undefined'?true:navigator.onLine);
  useEffect(()=>{const on=()=>setOnline(true);const off=()=>setOnline(false);window.addEventListener('online',on);window.addEventListener('offline',off);return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off);};},[]);
- useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options'),id?api<any[]>('/records/'+resource+'/'+id+'/history').catch(()=>[]):Promise.resolve([])]).then(async ([r,o,h])=>{if(!active)return;setRow(r);setOptions(o);setHistory(h);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);if(r?.supervisorSignature)setCloseSig(String(r.supervisorSignature));if(resource==='change-orders'){const existing=Array.isArray(r?.lines)?r!.lines as CoLine[]:[];setLines(existing.length?existing.map(l=>({description:l.description,quantity:l.quantity,unit:l.unit,unitCost:l.unitCost,unitPrice:l.unitPrice,costCodeId:l.costCodeId??''})):[emptyLine()]);}if(resource==='projects'&&r?.id&&actor.role!=='WORKER'){api<any>('/records/projects/'+r.id+'/contract').then(c=>active&&setContract(c)).catch(()=>{});}if(resource==='change-orders'&&r?.projectId&&actor.role!=='WORKER'){api<any>('/records/projects/'+r.projectId+'/contract').then(c=>active&&setContract(c)).catch(()=>{});}}).catch(e=>active&&setError(message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
+ useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options'),id?api<any[]>('/records/'+resource+'/'+id+'/history').catch(()=>[]):Promise.resolve([])]).then(async ([r,o,h])=>{if(!active)return;setRow(r);setOptions(o);setHistory(h);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);if(r?.supervisorSignature)setCloseSig(String(r.supervisorSignature));if(resource==='change-orders'){const existing=Array.isArray(r?.lines)?r!.lines as CoLine[]:[];setLines(existing.length?existing.map(l=>({description:l.description,quantity:l.quantity,unit:l.unit,unitCost:l.unitCost,unitPrice:l.unitPrice,costCodeId:l.costCodeId??''})):[emptyLine()]);}if(resource==='projects'&&r?.id&&actor.role!=='WORKER'){api<any>('/records/projects/'+r.id+'/contract').then(c=>active&&setContract(c)).catch(()=>{});}if(resource==='change-orders'&&r?.projectId&&actor.role!=='WORKER'){api<any>('/records/projects/'+r.projectId+'/contract').then(c=>active&&setContract(c)).catch(()=>{});}}).catch(e=>active&&setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
  useEffect(()=>{if(!photo){setPhotoUrl('');return;}const url=URL.createObjectURL(photo);setPhotoUrl(url);return ()=>URL.revokeObjectURL(url);},[photo]);
  useEffect(()=>{
   if(resource!=='change-orders'||actor.role==='WORKER')return;
@@ -370,13 +371,13 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    if(resource==='change-orders'&&!navigator.onLine){throw Error(t('co.offline'));}
    let data:Record<string,any>={};
    if(resource==='timesheets'){
-    data=buildTimesheetCreatePayload(values,worker);
+    data=buildTimesheetCreatePayload(values,worker,locale,{projectRequired:t('validation.projectRequired'),workerRequired:t('validation.workerRequired'),workDateRequired:t('validation.workDateRequired'),hoursRequired:t('validation.hoursRequired'),rateRequired:t('validation.rateRequired'),quantityRequired:t('validation.quantityRequired'),rateIdRequired:t('validation.rateIdRequired')});
     if(id){for(const f of def.fields){if(locked(f))delete data[f.key];}}
    }else{
-    for(const f of def.fields){if(id&&locked(f))continue;if(!isVisible(f)&&f.key==='receivedQty')continue;let v=values[f.key];if(v==='')v=null;if(v===null&&f.required&&isVisible(f))throw Error(t('validation.required',{field:fieldLabel(resource,f.key,f.label,locale)}));if(isVisible(f)||(id&&data))data[f.key]=v;}
+    for(const f of def.fields){if(id&&locked(f))continue;if(!isVisible(f)&&f.key==='receivedQty')continue;let v=values[f.key];if(v==='')v=null;if((f.type==='number'||f.type==='money')&&v!==null&&v!==undefined&&v!==''){const n=parseLocaleNumber(v,locale);if(n===null)throw Error(t('validation.number'));v=n;}if(v===null&&f.required&&isVisible(f))throw Error(t('validation.required',{field:fieldLabel(resource,f.key,f.label,locale)}));if(isVisible(f)||(id&&data))data[f.key]=v;}
    }
    if(resource==='change-orders'){
-    data.lines=lines.map(l=>({description:String(l.description||'').trim(),quantity:Number(l.quantity),unit:String(l.unit||'each'),unitCost:Number(l.unitCost),unitPrice:Number(l.unitPrice),costCodeId:l.costCodeId?String(l.costCodeId):null}));
+    data.lines=lines.map(l=>({description:String(l.description||'').trim(),quantity:parseLocaleNumber(l.quantity,locale)??Number(l.quantity),unit:String(l.unit||'each'),unitCost:parseLocaleNumber(l.unitCost,locale)??Number(l.unitCost),unitPrice:parseLocaleNumber(l.unitPrice,locale)??Number(l.unitPrice),costCodeId:l.costCodeId?String(l.costCodeId):null}));
    }
    if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety'||resource==='daily-logs')){
     const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;
@@ -401,12 +402,12 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety'||resource==='daily-logs')){
     try{
      const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;
-     const payload=resource==='timesheets'?buildTimesheetCreatePayload(values,worker):(()=>{const d:Record<string,any>={};for(const f of def.fields){if(!isVisible(f))continue;let v=values[f.key];if(v==='')v=null;d[f.key]=v;}return d;})();
+     const payload=resource==='timesheets'?buildTimesheetCreatePayload(values,worker,locale,{projectRequired:t('validation.projectRequired'),workerRequired:t('validation.workerRequired'),workDateRequired:t('validation.workDateRequired'),hoursRequired:t('validation.hoursRequired'),rateRequired:t('validation.rateRequired'),quantityRequired:t('validation.quantityRequired'),rateIdRequired:t('validation.rateIdRequired')}):(()=>{const d:Record<string,any>={};for(const f of def.fields){if(!isVisible(f))continue;let v=values[f.key];if(v==='')v=null;d[f.key]=v;}return d;})();
      await queueCreate(resource as 'timesheets'|'safety'|'daily-logs',payload,(resource==='safety'||resource==='daily-logs')?attachment:undefined);
      setSuccess(t('sync.pending'));router.push('/'+resource);return;
     }catch{}
    }
-   setError(message(e));
+   setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));
   }finally{setSaving(false);}
  }
  async function applyStatus(status:string,note?:string){
@@ -421,7 +422,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    if(resource==='change-orders'&&updated.projectId){
     api<any>('/records/projects/'+updated.projectId+'/contract').then(setContract).catch(()=>{});
    }
-  }catch(e){setError(message(e))}finally{setSaving(false)}
+  }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e))}finally{setSaving(false)}
  }
  async function fetchWeather(){
   if(!values.projectId){setError(t('editor.selectProject'));return;}
@@ -436,12 +437,12 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  async function refreshLabour(){
   if(!row)return;setSaving(true);setError('');
   try{const updated=await post('/records/daily-logs/'+row.id+'/refresh-labour',{});setRow(updated);setSuccess(t('daily.refreshLabour'));}
-  catch(e){setError(message(e))}finally{setSaving(false)}
+  catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e))}finally{setSaving(false)}
  }
  async function upload(){if(!file||!row)return;if(file.size>5*1024*1024){setError(t('editor.fileMax'));return;}setSaving(true);setError('');try{
   const base64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file)});
   const saved=await post('/records/documents/'+row.id+'/attachment',{fileName:file.name,mimeType:file.type,base64,version:row.version});setRow(saved);setFile(null);setSuccess(t('editor.attachmentSaved'));
- }catch(e){setError(message(e))}finally{setSaving(false)}}
+ }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e))}finally{setSaving(false)}}
  async function removeCostCode(){
   if(!row||resource!=='cost-codes')return;
   setSaving(true);setError('');
@@ -450,7 +451,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    setDeleteOpen(false);
    setSuccess(t('action.deleted'));
    router.push('/cost-codes');
-  }catch(e){setError(message(e));setDeleteOpen(false);}
+  }catch(e){setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e));setDeleteOpen(false);}
   finally{setSaving(false);}
  }
  if(loading)return <Loading/>;
@@ -480,16 +481,16 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  {resource==='daily-logs'&&editable&&<div className="field wide"><Button type="button" variant="outline" disabled={saving||!values.projectId} onClick={()=>void fetchWeather()}>{t('daily.weatherFetch')}</Button></div>}
  {resource==='change-orders'&&editable&&<div className="field wide"><span>{t('co.lines')}</span>{lines.map((line,idx)=><div key={idx} className="fields" style={{marginTop:8,borderTop:'1px solid var(--border, #ddd)',paddingTop:8}}>
   <div className="field wide"><label>{t('co.lineDescription')}<input value={line.description} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,description:e.target.value}:l))}/></label></div>
-  <div className="field"><label>{t('co.qty')}<input type="number" inputMode="decimal" min={0} step=".01" value={line.quantity} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,quantity:e.target.value===''?'':Number(e.target.value)}:l))}/></label></div>
+  <div className="field"><label>{t('co.qty')}<input type="number" inputMode="decimal" min={0} step=".01" value={line.quantity} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,quantity:e.target.value}:l))}/></label></div>
   <div className="field"><label>{t('co.unit')}<input value={line.unit} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,unit:e.target.value}:l))}/></label></div>
-  <div className="field"><label>{t('co.cost')}<input type="number" inputMode="decimal" min={0} step=".01" value={line.unitCost} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,unitCost:e.target.value===''?'':Number(e.target.value)}:l))}/></label></div>
-  <div className="field"><label>{t('co.price')}<input type="number" inputMode="decimal" min={0} step=".01" value={line.unitPrice} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,unitPrice:e.target.value===''?'':Number(e.target.value)}:l))}/></label></div>
+  <div className="field"><label>{t('co.cost')}<input type="number" inputMode="decimal" min={0} step=".01" value={line.unitCost} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,unitCost:e.target.value}:l))}/></label></div>
+  <div className="field"><label>{t('co.price')}<input type="number" inputMode="decimal" min={0} step=".01" value={line.unitPrice} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,unitPrice:e.target.value}:l))}/></label></div>
   <div className="field wide"><label>{t('nav.costCodes')}<select value={line.costCodeId??''} onChange={e=>setLines(xs=>xs.map((l,i)=>i===idx?{...l,costCodeId:e.target.value}:l))}><option value="">—</option>{(options.costCodeId??[]).map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</select></label></div>
   {lines.length>1&&<Button type="button" variant="ghost" size="sm" onClick={()=>setLines(xs=>xs.filter((_,i)=>i!==idx))}>{t('co.removeLine')}</Button>}
  </div>)}<Button type="button" variant="outline" size="sm" onClick={()=>setLines(xs=>[...xs,emptyLine()])}>{t('co.addLine')}</Button></div>}
  {(!id||resource==='documents'||((resource==='daily-logs'||resource==='change-orders')&&editable))&&photoResources.has(resource)&&<div className="field wide photo-field"><span>{resource==='change-orders'?t('co.attach'):t('photo.take')}</span><label className="button button-outline button-md photo-button" style={{cursor:'pointer'}}><Camera size={18}/> {resource==='change-orders'?t('co.attach'):t('photo.take')}<input type="file" accept={resource==='change-orders'?'image/*,application/pdf':'image/*'} capture={resource==='change-orders'?undefined:'environment'} hidden onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label>{photoUrl&&<><img className="photo-preview" src={photoUrl} alt={t('editor.photoAlt')}/><Button type="button" variant="ghost" onClick={()=>setPhoto(null)}>{t('photo.remove')}</Button></>}{photo&&!photoUrl&&<p className="muted">{photo.name}</p>}</div>}
  </div>{editable&&<div className="form-footer"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving||(resource==='change-orders'&&!online)} type="submit">{saveLabel}</Button></div>}</form>}</Card>
- <div className="stack-cards">{resource==='timesheets'&&<Kpi label={t('editor.estimatedGross')} value={row?formatCad(Number(row.amountCents)):values.payMode==='HOURLY'&&!worker&&values.hours!==''&&values.rate!==''?formatCad(calculateCents(Number(values.hours||0),Number(values.rate||0))):t('editor.calculatedOnSave')} detail={t('editor.beforeDeduct')} icon={<RefreshCw size={18}/>}/>}
+ <div className="stack-cards">{resource==='timesheets'&&<Kpi label={t('editor.estimatedGross')} value={row?formatCad(Number(row.amountCents)):values.payMode==='HOURLY'&&!worker&&values.hours!==''&&values.rate!==''?formatCad(calculateCents(parseLocaleNumber(values.hours,locale)??0,parseLocaleNumber(values.rate,locale)??0)):t('editor.calculatedOnSave')} detail={t('editor.beforeDeduct')} icon={<RefreshCw size={18}/>}/>}
  {resource==='daily-logs'&&row&&<Card title={t('daily.labour')} className="workflow"><div className="field-actions" style={{marginBottom:8}}>{editable&&<Button size="sm" variant="outline" disabled={saving} onClick={()=>void refreshLabour()}>{t('daily.refreshLabour')}</Button>}{row.id&&<Button size="sm" variant="outline" asChild><a href={'/api/records/daily-logs/'+row.id+'/pdf?locale='+encodeURIComponent(locale)}><Download size={16}/> {t('daily.pdf')}</a></Button>}</div>{labour.length?labour.map((e,i)=><p key={i} className="muted">{e.workerName} · {e.trade} · {e.payMode==='HOURLY'?t('common.hours',{n:e.hours}):t('common.units',{n:e.quantity})} · {statusLabel(e.status,locale)}</p>):<p className="muted">{t('editor.noLabour')}</p>}</Card>}
  {resource==='daily-logs'&&photos.length>0&&<Card title={t('daily.photos')} className="workflow">{photos.map(p=><p key={p.documentId} className="muted">{p.fileName||'photo'}{p.caption?': '+p.caption:''}</p>)}</Card>}
  {resource==='change-orders'&&row&&<Card title={t('co.lines')} className="workflow"><div className="field-actions" style={{marginBottom:8}}>{row.id&&<Button size="sm" variant="outline" asChild><a href={'/api/records/change-orders/'+row.id+'/pdf?locale='+encodeURIComponent(locale)}><Download size={16}/> {t('co.pdf')}</a></Button>}</div>

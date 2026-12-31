@@ -14,6 +14,32 @@ export function formatNumber(value:number,locale:AppLocale='en',options?:Intl.Nu
   return new Intl.NumberFormat(intlTag(locale),options).format(value);
 }
 
+/**
+ * Parse a user-entered decimal using the active locale's separators.
+ * pt-BR/es: "7,5" → 7.5; en: "7.5" → 7.5. Never returns NaN (null on failure).
+ */
+export function parseLocaleNumber(raw:unknown,locale:AppLocale='en'):number|null{
+  if(raw===null||raw===undefined)return null;
+  if(typeof raw==='number')return Number.isFinite(raw)?raw:null;
+  let s=String(raw).trim();
+  if(!s)return null;
+  s=s.replace(/\s/g,'');
+  const tag=intlTag(locale);
+  const parts=new Intl.NumberFormat(tag).formatToParts(12345.6);
+  const group=parts.find(p=>p.type==='group')?.value??',';
+  const decimal=parts.find(p=>p.type==='decimal')?.value??'.';
+  if(group)s=s.split(group).join('');
+  if(decimal&&decimal!=='.')s=s.replace(decimal,'.');
+  // Tolerate the "other" separator when unambiguous (e.g. "7.5" while typing in pt-BR).
+  if(!decimal||decimal==='.'){
+    // en: already normalized
+  }else if(s.includes(',')&&!s.includes('.')){
+    s=s.replace(',','.');
+  }
+  const n=Number(s);
+  return Number.isFinite(n)?n:null;
+}
+
 export function formatDate(value:string|Date,locale:AppLocale='en',options?:Intl.DateTimeFormatOptions):string{
   const d=value instanceof Date?value:new Date(value.length===10?value+'T12:00:00Z':value);
   return new Intl.DateTimeFormat(intlTag(locale),{

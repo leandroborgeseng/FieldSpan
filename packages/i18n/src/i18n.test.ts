@@ -9,10 +9,19 @@ import {
   formatDate,
   isEnabledLocale,
   normalizeLocale,
+  parseLocaleNumber,
   resolveAcceptLanguage,
   resolveActiveLocale,
   translate,
+  errorMessageKey,
 } from './index';
+
+/** Values that may stay identical across locales (Canadian terms, brand, units, siglas). */
+const IDENTICAL_VALUE_ALLOWLIST=new Set([
+  'Holdback','GST/HST','WSIB','CAD','FieldSpan','Open-Meteo','Material','Manual','material',
+  'English','Português (Brasil)','Español','Français (Canada)',
+  'Status','Offline','Online','Normal','{n} h','PDF','JPEG','PNG','WebP',
+]);
 
 test('normalizeLocale maps legacy fr and aliases',()=>{
   assert.equal(normalizeLocale('fr'),'fr-CA');
@@ -73,4 +82,43 @@ test('formatDate is locale-sensitive',()=>{
 
 test('variable interpolation',()=>{
   assert.equal(translate('en','batch.selected',{n:3}),'3 selected');
+});
+
+test('parseLocaleNumber accepts comma decimals in pt-BR/es and dot in en',()=>{
+  assert.equal(parseLocaleNumber('7,5','pt-BR'),7.5);
+  assert.equal(parseLocaleNumber('7,5','es'),7.5);
+  assert.equal(parseLocaleNumber('7.5','en'),7.5);
+  assert.equal(parseLocaleNumber('1.234,56','pt-BR'),1234.56);
+  assert.equal(parseLocaleNumber(''),null);
+  assert.equal(parseLocaleNumber('abc','pt-BR'),null);
+  assert.equal(parseLocaleNumber(Number.NaN,'en'),null);
+  assert.equal(parseLocaleNumber(12,'pt-BR'),12);
+});
+
+test('pt-BR/es catalog values must not copy English (allowlist for CAD terms)',()=>{
+  const en=catalogsByLocale.en;
+  const offenders:string[]=[];
+  for(const locale of ['pt-BR','es'] as const){
+    const cat=catalogsByLocale[locale];
+    for(const [key,enVal] of Object.entries(en)){
+      const val=cat[key];
+      if(typeof enVal!=='string'||typeof val!=='string')continue;
+      if(val!==enVal)continue;
+      const trimmed=enVal.trim();
+      if(IDENTICAL_VALUE_ALLOWLIST.has(trimmed))continue;
+      if(trimmed.length<=2)continue;
+      if(/^[\d\s.,$%°\-_/]+$/.test(trimmed))continue;
+      if(/\{[a-z]+\}/i.test(trimmed)&&trimmed.replace(/\{[a-z]+\}/gi,'').trim().length<=2)continue;
+      offenders.push(`${locale}:${key}=${JSON.stringify(enVal)}`);
+    }
+  }
+  assert.equal(offenders.length,0,offenders.slice(0,20).join('\n'));
+});
+
+test('error codes resolve to translated messages; unknown falls back via key miss',()=>{
+  assert.match(translate('pt-BR',errorMessageKey('DAILY_LOG_DUPLICATE')),/diário/i);
+  assert.match(translate('es',errorMessageKey('NOT_FOUND')),/no encontrado|Registro/i);
+  assert.match(translate('pt-BR',errorMessageKey('FORBIDDEN')),/permissão/i);
+  assert.match(translate('pt-BR',errorMessageKey('VALIDATION_ERROR')),/inválidos/i);
+  assert.equal(translate('pt-BR',errorMessageKey('TOTALLY_UNKNOWN_CODE')),'errors.TOTALLY_UNKNOWN_CODE');
 });

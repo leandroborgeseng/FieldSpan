@@ -3,12 +3,11 @@ import {Slot} from '@radix-ui/react-slot';
 import {cva,type VariantProps} from 'class-variance-authority';
 import {clsx} from 'clsx';
 import {AlertCircle,Loader2,BarChart3,Inbox} from 'lucide-react';
-import {human} from '@fieldspan/domain';
-import {useI18n} from './i18n';
+import {useI18n,statusLabel} from './i18n';
 const buttonVariants=cva('button',{variants:{variant:{default:'button-primary',outline:'button-outline',ghost:'button-ghost',danger:'button-danger'},size:{default:'button-md',sm:'button-sm'}},defaultVariants:{variant:'default',size:'default'}});
 export function Button({asChild,variant,size,className,...p}:React.ButtonHTMLAttributes<HTMLButtonElement>&VariantProps<typeof buttonVariants>&{asChild?:boolean}){const C=asChild?Slot:'button';return <C className={clsx(buttonVariants({variant,size}),className)} {...p}/>}
 export const Logo=({light=false}:{light?:boolean})=><div className={'brand '+(light?'brand-light':'')}><div className="brand-mark"><i/><i/><i/></div><span>FieldSpan</span></div>;
-export function Badge({value}:{value:any}){const raw=String(value??'');const color=['ACTIVE','APPROVED','COMPLETE','RECEIVED','VALID','LOW','ORDERED'].includes(raw)?'green':['SUBMITTED','IN_PROGRESS','PART_RECEIVED','HIGH','REVIEW','MEDIUM','ON_HOLD'].includes(raw)?'amber':['RETURNED','CANCELLED','EXPIRED','MISSING','INACTIVE'].includes(raw)?'red':'blue';return <span className={'badge '+color}>{human(raw)||'—'}</span>}
+export function Badge({value}:{value:any}){const {locale}=useI18n();const raw=String(value??'');const color=['ACTIVE','APPROVED','COMPLETE','RECEIVED','VALID','LOW','ORDERED'].includes(raw)?'green':['SUBMITTED','IN_PROGRESS','PART_RECEIVED','HIGH','REVIEW','MEDIUM','ON_HOLD'].includes(raw)?'amber':['RETURNED','CANCELLED','EXPIRED','MISSING','INACTIVE'].includes(raw)?'red':'blue';return <span className={'badge '+color}>{statusLabel(raw,locale)||'—'}</span>}
 export function ErrorBox({error}:{error:string}){return error?<div role="alert" className="error"><AlertCircle size={18}/><span>{error}</span></div>:null}
 export function Loading(){
  const {t}=useI18n();

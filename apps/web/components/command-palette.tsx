@@ -40,8 +40,8 @@ export function CommandPalette({actor,open,onOpenChange,onShowShortcuts}:{actor:
           if(e.key==='ArrowUp'){e.preventDefault();setActive(i=>Math.max(0,i-1));}
           if(e.key==='Enter'&&filtered[active]){e.preventDefault();run(filtered[active]);}
         }}/></div>
-      <div className="cmdk-list" role="listbox">
-        {filtered.length===0?<p className="muted cmdk-empty">{t('palette.empty')}</p>:filtered.map((a,i)=><button key={a.id} role="option" aria-selected={i===active} className={'cmdk-item'+(i===active?' active':'')} onMouseEnter={()=>setActive(i)} onClick={()=>run(a)}>
+      <div className="cmdk-list" role="listbox" aria-label={t('palette.results')}>
+        {filtered.length===0?<p className="muted cmdk-empty">{t('palette.empty')}</p>:filtered.map((a,i)=><button key={a.id} type="button" role="option" aria-selected={i===active} className={'cmdk-item'+(i===active?' active':'')} onMouseEnter={()=>setActive(i)} onClick={()=>run(a)}>
           <span><small>{a.group}</small><strong>{a.label}</strong></span><CornerDownLeft size={14}/>
         </button>)}
       </div>

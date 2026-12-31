@@ -31,3 +31,25 @@ test('worker hourly locks rate to 0 for server-derived rate',()=>{
   assert.equal(data.rate,0);
   assert.equal(data.quantity,0);
 });
+
+test('pt-BR comma decimal hours parse without NaN',()=>{
+  const data=buildTimesheetCreatePayload({
+    projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'7,5',rate:'35,5',
+  },false,'pt-BR');
+  assert.equal(data.hours,7.5);
+  assert.equal(data.rate,35.5);
+});
+
+test('invalid hours throw translated-style error message',()=>{
+  assert.throws(()=>buildTimesheetCreatePayload({
+    projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'abc',rate:10,
+  },false,'pt-BR',{
+    projectRequired:'Projeto é obrigatório.',
+    workerRequired:'Trabalhador é obrigatório.',
+    workDateRequired:'Data do trabalho é obrigatória.',
+    hoursRequired:'Horas trabalhadas são obrigatórias.',
+    rateRequired:'Taxa horária é obrigatória.',
+    quantityRequired:'Quantidade de empreitada é obrigatória.',
+    rateIdRequired:'Código de ofício / taxa é obrigatório.',
+  }),/Horas trabalhadas/);
+});
