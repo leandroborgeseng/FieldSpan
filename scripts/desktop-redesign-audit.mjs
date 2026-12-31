@@ -197,7 +197,7 @@ try{
     });
 
     // axe on key pages
-    const axeRoutes=['/','/timesheets','/approvals','/purchase-orders','/safety','/daily-logs','/change-orders'];
+    const axeRoutes=['/','/timesheets','/approvals','/purchase-orders','/safety','/daily-logs','/change-orders','/job-costing','/cost-codes'];
     const axeSerious=[];
     for(const route of axeRoutes){
       await page.goto(base+route,{waitUntil:'domcontentloaded'});
@@ -217,7 +217,7 @@ try{
   const context=await browser.newContext({viewport:{width:1366,height:768},serviceWorkers:'block'});
   const page=await context.newPage();
   await login(page);
-  for(const [route,name] of [['/','overview'],['/purchase-orders','po'],['/safety','jha'],['/daily-logs','daily-logs'],['/change-orders','change-orders'],['/does-not-exist','not-found'],['/approvals','approvals-detail']]){
+  for(const [route,name] of [['/','overview'],['/purchase-orders','po'],['/safety','jha'],['/daily-logs','daily-logs'],['/change-orders','change-orders'],['/job-costing','job-costing'],['/cost-codes','cost-codes'],['/does-not-exist','not-found'],['/approvals','approvals-detail']]){
     await page.goto(base+route,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(600);
     await page.screenshot({path:join(outDir,`${name}-1366.png`)});

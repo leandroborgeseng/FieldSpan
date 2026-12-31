@@ -14,6 +14,7 @@ export async function api<T=any>(path:string,init:RequestInit={},retry=true):Pro
 }
 export const post=(path:string,data:unknown)=>api(path,{method:'POST',body:JSON.stringify(data)});
 export const patch=(path:string,data:unknown)=>api(path,{method:'PATCH',body:JSON.stringify(data)});
+export const del=(path:string)=>api(path,{method:'DELETE'});
 export const message=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 export const today=()=>new Date().toISOString().slice(0,10);
 export type Actor={id:string;orgId:string;name:string;email:string;role:'ADMIN'|'MANAGER'|'WORKER';workerId:string|null;organisation:{name:string;province:string;timezone:string;currency:string;language:string}};

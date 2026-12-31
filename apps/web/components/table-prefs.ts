@@ -5,6 +5,8 @@ export type SortState={key:string;dir:SortDir}|null;
 const DENSITY_KEY='fs-table-density';
 const COLUMNS_PREFIX='fs-table-cols:';
 
+export type ColumnPrefs={visible:string[];known:string[]};
+
 export const DENSITY_ROW_PX:Record<TableDensity,number>={compact:36,default:44,comfortable:52};
 
 export function readDensity():TableDensity{
@@ -18,24 +20,53 @@ export function writeDensity(d:TableDensity){
   try{localStorage.setItem(DENSITY_KEY,d);}catch{/* ignore */}
 }
 
+/**
+ * Column visibility prefs.
+ * - `visible`: columns the user wants shown
+ * - `known`: schema columns present when prefs were last saved
+ * New columns (in `all` but not in `known`) are added to visible.
+ * Columns the user hid stay hidden (in known, not in visible).
+ * Legacy string[] prefs migrate once: known = current `all` so hidden columns are not re-shown.
+ */
+export function migrateColumnPrefs(raw:unknown,all:string[]):ColumnPrefs{
+  if(raw&&typeof raw==='object'&&!Array.isArray(raw)){
+    const obj=raw as {visible?:unknown;known?:unknown};
+    if(Array.isArray(obj.visible)&&Array.isArray(obj.known)){
+      const known=obj.known.filter((c):c is string=>typeof c==='string');
+      const visible=obj.visible.filter((c):c is string=>typeof c==='string'&&all.includes(c));
+      const newCols=all.filter(c=>!known.includes(c));
+      const merged=Array.from(new Set([...visible,...newCols]));
+      return {visible:merged.length?merged:all,known:Array.from(new Set([...known,...all]))};
+    }
+  }
+  if(Array.isArray(raw)){
+    const legacy=raw.filter((c):c is string=>typeof c==='string');
+    const visible=legacy.filter(c=>all.includes(c));
+    // Snapshot current schema as known so previously hidden columns stay hidden.
+    return {visible:visible.length?visible:all,known:[...all]};
+  }
+  return {visible:all,known:[...all]};
+}
+
 export function readVisibleColumns(listKey:string,all:string[]):string[]{
   try{
     const raw=localStorage.getItem(COLUMNS_PREFIX+listKey);
     if(!raw)return all;
-    const parsed=JSON.parse(raw) as string[];
-    if(!Array.isArray(parsed))return all;
-    const kept=parsed.filter(c=>all.includes(c));
-    // Migrate saved prefs: newly added schema columns appear as visible.
-    const missing=all.filter(c=>!kept.includes(c));
-    const merged=kept.length?[...kept,...missing]:all;
-    if(missing.length&&kept.length){
-      try{localStorage.setItem(COLUMNS_PREFIX+listKey,JSON.stringify(merged));}catch{/* ignore */}
+    const parsed=JSON.parse(raw);
+    const prefs=migrateColumnPrefs(parsed,all);
+    const prevKnown=Array.isArray(parsed?.known)?parsed.known as string[]:Array.isArray(parsed)?all:all;
+    const changed=prefs.known.length!==prevKnown.length||prefs.known.some(c=>!prevKnown.includes(c))||Array.isArray(parsed);
+    if(changed){
+      try{localStorage.setItem(COLUMNS_PREFIX+listKey,JSON.stringify({visible:prefs.visible,known:prefs.known}));}catch{/* ignore */}
     }
-    return merged.length?merged:all;
+    return prefs.visible.length?prefs.visible:all;
   }catch{return all;}
 }
-export function writeVisibleColumns(listKey:string,cols:string[]){
-  try{localStorage.setItem(COLUMNS_PREFIX+listKey,JSON.stringify(cols));}catch{/* ignore */}
+export function writeVisibleColumns(listKey:string,cols:string[],all?:string[]){
+  try{
+    const known=all??cols;
+    localStorage.setItem(COLUMNS_PREFIX+listKey,JSON.stringify({visible:cols,known:Array.from(new Set([...known,...cols]))}));
+  }catch{/* ignore */}
 }
 
 export function toggleSort(current:SortState,key:string):SortState{
@@ -58,4 +89,4 @@ export function sortRows<T extends Record<string,unknown>>(rows:T[],sort:SortSta
   return copy;
 }
 
-export const NUMERIC_COLUMNS=new Set(['hours','quantity','rate','amountCents','contractValue','unitCost','targetQty','completedQty','area','receivedQty','poNumber','coNumber','priceTotalCents','costTotalCents','scheduleImpactDays']);
+export const NUMERIC_COLUMNS=new Set(['hours','quantity','rate','amountCents','contractValue','unitCost','targetQty','completedQty','area','receivedQty','poNumber','coNumber','priceTotalCents','costTotalCents','scheduleImpactDays','budgetedCents','budgetedAmount','revisedCents','committedCents','actualCents','remainingCents','consumedPct']);

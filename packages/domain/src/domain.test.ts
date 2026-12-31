@@ -10,6 +10,15 @@ test('hourly and piecework round to CAD cents',()=>{
  assert.equal(calculateCents(8,35),28000);
  assert.equal(calculateCents(1836,0.344),63158);
  assert.equal(calculateCents(7.5,35),26250);
+ assert.equal(calculateCents(1.005,1),101);
+ assert.equal(calculateCents('1.005','1.00'),101);
+});
+test('cost codes resource exists for job costing budget CRUD',()=>{
+ assert.ok(resources['cost-codes']);
+ assert.ok(resources['cost-codes'].fields.some(f=>f.key==='budgetedAmount'));
+ assert.ok(resources['cost-codes'].columns.includes('budgetedCents'));
+ assert.ok(resources.timesheets.fields.some(f=>f.key==='costCodeId'));
+ assert.ok(resources['purchase-orders'].fields.some(f=>f.key==='costCodeId'));
 });
 test('workers cannot self approve, and approved records cannot be reopened',()=>{
  assert.equal(mayTransition('timesheets','SUBMITTED','APPROVED','WORKER'),false);

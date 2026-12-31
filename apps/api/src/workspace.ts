@@ -1,8 +1,9 @@
 import {BadRequestException,Body,Controller,Get,Inject,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
 import {z} from 'zod';
 import type {Response} from 'express';
-import {provinces} from '@fieldspan/domain';
+import {dollarsToCents,provinces} from '@fieldspan/domain';
 import {Db} from './db';
+import {alertFor,committedPoCents,receivedPoCents,type JobCostAlert} from './job-costing';
 import {hashPassword,requireAdmin,requireManager,SessionGuard,type AuthedRequest} from './security';
 const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true} as const;
 const date=(v:Date)=>v.toISOString().slice(0,10);
@@ -33,18 +34,71 @@ export class WorkspaceController{
    worker?Promise.resolve([]):this.db.changeOrder.findMany({where:{orgId},select:{projectId:true,status:true,priceTotalCents:true}}),
   ]);
   const current=progress.filter((p,i)=>progress.findIndex(o=>o.projectId===p.projectId&&o.locationId===p.locationId&&o.trade===p.trade&&o.unit===p.unit)===i);
+  const [costCodes,materialByCode,timesheetByCode,ordersByCode,approvedCosFull]=worker?[[],[],[],[],[]]:await Promise.all([
+   this.db.costCode.findMany({where:{orgId},select:{id:true,projectId:true,budgetedCents:true}}),
+   this.db.materialUsage.findMany({where:{orgId},select:{projectId:true,costCodeId:true,amountCents:true}}),
+   this.db.timesheet.findMany({where:{orgId,status:'APPROVED'},select:{projectId:true,costCodeId:true,amountCents:true}}),
+   this.db.purchaseOrder.findMany({where:{orgId,status:{in:['APPROVED','ORDERED','PART_RECEIVED','RECEIVED']}},select:{projectId:true,costCodeId:true,quantity:true,receivedQty:true,unitCost:true,amountCents:true,status:true}}),
+   this.db.changeOrder.findMany({where:{orgId,status:'APPROVED'},select:{projectId:true,lines:true,costTotalCents:true,priceTotalCents:true}}),
+  ]);
   const summary=projects.map(p=>{
    const items=current.filter(x=>x.projectId===p.id&&Number(x.targetQty)>0);
    const percentage=items.length?Math.round(items.reduce((n,x)=>n+Number(x.completedQty)/Number(x.targetQty)*100,0)/items.length):0;
    const approvedCoCents=changeOrders.filter(x=>x.projectId===p.id&&x.status==='APPROVED').reduce((n,x)=>n+Number(x.priceTotalCents??0),0);
-   return {...p,contractValue:worker?undefined:p.contractValue,revisedContractCents:worker?undefined:Math.round(Number(p.contractValue)*100)+approvedCoCents,percentage,hasProgress:items.length>0,labourCents:sum(timesheets.filter(x=>x.projectId===p.id&&x.status==='APPROVED')),materialCents:sum(materials.filter(x=>x.projectId===p.id)),committedCents:sum(orders.filter(x=>x.projectId===p.id&&['APPROVED','ORDERED','PART_RECEIVED','RECEIVED'].includes(x.status)))};
+   const projectCodes=costCodes.filter(x=>x.projectId===p.id);
+   const budgetedCents=projectCodes.reduce((n,x)=>n+Number(x.budgetedCents??0),0);
+   const labourCents=sum(timesheets.filter(x=>x.projectId===p.id&&x.status==='APPROVED'));
+   const materialCents=sum(materials.filter(x=>x.projectId===p.id));
+   const committedCents=sum(orders.filter(x=>x.projectId===p.id&&['APPROVED','ORDERED','PART_RECEIVED','RECEIVED'].includes(x.status)));
+   const actualCents=labourCents+materialCents;
+   const hasBudget=budgetedCents>0;
+   let jobCostAlert:JobCostAlert|'NONE'='NONE';
+   if(!worker&&!hasBudget){
+    jobCostAlert='NO_BUDGET';
+   }else if(!worker&&hasBudget){
+    // Per-code alert — same basis-point thresholds as the job costing panel.
+    const byCode=new Map<string,{budgeted:number;co:number;actual:number;committed:number}>();
+    for(const c of projectCodes)byCode.set(c.id,{budgeted:Number(c.budgetedCents??0),co:0,actual:0,committed:0});
+    const bump=(id:string|null|undefined,field:'actual'|'committed'|'co',n:number)=>{
+     if(!id||!byCode.has(id))return;
+     byCode.get(id)![field]+=n;
+    };
+    for(const t of timesheetByCode.filter(x=>x.projectId===p.id))bump(t.costCodeId,'actual',Number(t.amountCents??0));
+    for(const m of materialByCode.filter(x=>x.projectId===p.id))bump(m.costCodeId,'actual',Number(m.amountCents??0));
+    for(const o of ordersByCode.filter(x=>x.projectId===p.id)){
+     bump(o.costCodeId,'actual',receivedPoCents(Number(o.receivedQty),Number(o.unitCost)));
+     if(['APPROVED','ORDERED','PART_RECEIVED'].includes(String(o.status))){
+      bump(o.costCodeId,'committed',committedPoCents(Number(o.quantity),Number(o.receivedQty),Number(o.unitCost)));
+     }
+    }
+    for(const co of approvedCosFull.filter(x=>x.projectId===p.id)){
+     const lines=Array.isArray(co.lines)?co.lines as {costCodeId?:string|null;costCents?:number}[]:[];
+     for(const line of lines)bump(line.costCodeId,'co',Number(line.costCents??0));
+    }
+    let worst:JobCostAlert='OK';
+    for(const row of byCode.values()){
+     const a=alertFor(row.actual,row.committed,row.budgeted+row.co);
+     if(a==='OVER')worst='OVER';
+     else if(worst!=='OVER'&&a==='WARN')worst='WARN';
+    }
+    const used=actualCents+committedCents;
+    const revisedTotal=budgetedCents+approvedCosFull.filter(x=>x.projectId===p.id).reduce((n,x)=>n+Number(x.costTotalCents??0),0);
+    const totalAlert=alertFor(used,0,revisedTotal);
+    if(worst!=='OVER'&&totalAlert==='OVER')worst='OVER';
+    else if(worst==='OK'&&totalAlert==='WARN')worst='WARN';
+    jobCostAlert=worst;
+   }
+   return {...p,contractValue:worker?undefined:p.contractValue,revisedContractCents:worker?undefined:dollarsToCents(Number(p.contractValue))+approvedCoCents,percentage,hasProgress:items.length>0,labourCents,materialCents,committedCents,budgetedCents:worker?undefined:budgetedCents,actualCents:worker?undefined:actualCents,jobCostAlert:worker?undefined:jobCostAlert,hasBudget:worker?undefined:hasBudget};
   });
   const approved=timesheets.filter(x=>x.status==='APPROVED');
   const activeTasks=tasks.filter(x=>['OPEN','IN_PROGRESS'].includes(x.status));
   const daily=Array.from({length:7},(_,i)=>{const d=new Date(weekStart);d.setUTCDate(d.getUTCDate()+i);const day=date(d);return {day,cents:sum(approved.filter(x=>x.workDate===day))};});
   const changeOrdersPending=changeOrders.filter(t=>t.status==='SUBMITTED').length;
   const changeOrdersApprovedCents=changeOrders.filter(t=>t.status==='APPROVED').reduce((n,x)=>n+Number(x.priceTotalCents??0),0);
-  return {today,since,worker,projectCount:projects.filter(x=>x.status==='ACTIVE').length,workers,approvedCents:sum(approved),hours:timesheets.reduce((v,t)=>v+Number(t.hours),0),pending:timesheets.filter(t=>t.status==='SUBMITTED').length,ordersPending:orders.filter(t=>t.status==='SUBMITTED').length,changeOrdersPending,changeOrdersApprovedCents,safetySigned:safety.filter(s=>s.signedAt).length,openTasks:activeTasks.length,overdue:activeTasks.filter(t=>t.dueDate<today).length,projects:summary,tasks:activeTasks.slice(0,8),daily};
+  const jobCostOverruns=summary.filter(p=>p.jobCostAlert==='OVER'||p.jobCostAlert==='WARN').length; // NO_BUDGET excluded
+  const portfolioBudgetedCents=summary.reduce((n,p)=>n+Number(p.budgetedCents??0),0);
+  const portfolioActualCents=summary.reduce((n,p)=>n+Number(p.actualCents??0),0);
+  return {today,since,worker,projectCount:projects.filter(x=>x.status==='ACTIVE').length,workers,approvedCents:sum(approved),hours:timesheets.reduce((v,t)=>v+Number(t.hours),0),pending:timesheets.filter(t=>t.status==='SUBMITTED').length,ordersPending:orders.filter(t=>t.status==='SUBMITTED').length,changeOrdersPending,changeOrdersApprovedCents,jobCostOverruns,portfolioBudgetedCents,portfolioActualCents,safetySigned:safety.filter(s=>s.signedAt).length,openTasks:activeTasks.length,overdue:activeTasks.filter(t=>t.dueDate<today).length,projects:summary,tasks:activeTasks.slice(0,8),daily};
  }
  @Get('settings')
  settings(@Req()r:AuthedRequest){return r.actor.organisation;}

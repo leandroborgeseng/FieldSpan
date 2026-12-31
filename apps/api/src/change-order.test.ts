@@ -29,6 +29,14 @@ test('line totals and schedule impact are calculated server-side',()=>{
   assert.throws(()=>normalizeLines([{description:'',quantity:1,unit:'each',unitCost:1,unitPrice:1}]));
 });
 
+test('change order line rounding uses half-up cents helper (1.005 × 1.00 → 101¢)',()=>{
+  const lines=normalizeLines([
+    {description:'Rounding probe',quantity:1.005,unit:'each',unitCost:1,unitPrice:1.005},
+  ]);
+  assert.equal(lines[0].costCents,101);
+  assert.equal(lines[0].priceCents,101);
+});
+
 test('revised contract value uses only approved change order amounts',()=>{
   // Original $100,000 + approved $5,000 = $105,000
   assert.equal(revisedContractCents(100000,500000),10500000);
@@ -79,7 +87,7 @@ test('PDF preserves accents with embedded DejaVu',async()=>{
     projectCode:'ZZ-CO',
     status:'DRAFT',
     scheduleImpactDays:3,
-    lines:[{description:'Aço e instalação',quantity:2,unit:'each',unitCost:10,unitPrice:15,costCents:2000,priceCents:3000}],
+    lines:[{description:'Aço e instalação',quantity:2,unit:'each',unitCost:10,unitPrice:15,costCents:2000,priceCents:3000,costCodeId:null}],
     costTotalCents:2000,
     priceTotalCents:3000,
     authorName:'João Silva',

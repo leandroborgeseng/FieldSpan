@@ -47,7 +47,7 @@ export function TableViewControls({listKey,allColumns,visible,onVisible}:{listKe
           return <label key={c.key} className="columns-item"><input type="checkbox" checked={on} onChange={()=>{
             const next=on?visible.filter(x=>x!==c.key):[...visible,c.key];
             const safe=next.length?next:[c.key];
-            writeVisibleColumns(listKey,safe);onVisible(safe);
+            writeVisibleColumns(listKey,safe,allColumns.map(x=>x.key));onVisible(safe);
           }}/><span>{c.label}</span>{on&&<Check size={14}/>}</label>;
         })}
       </div>}
@@ -121,13 +121,13 @@ export function DataTable({listKey,columns,rows,renderCell,hrefFor,selectable,se
   </div></>;
 }
 
-export function BatchActionBar({count,onApprove,onReturn,onClear,busy}:{count:number;onApprove:()=>void;onReturn:()=>void;onClear:()=>void;busy?:boolean}){
+export function BatchActionBar({count,onApprove,onReturn,onClear,busy,returnLabel}:{count:number;onApprove:()=>void;onReturn:()=>void;onClear:()=>void;busy?:boolean;returnLabel?:string}){
   const {t}=useI18n();
   if(count<=0)return null;
   return <div className="batch-bar" role="region" aria-label={t('batch.bar')}>
     <strong>{t('batch.selected',{n:count})}</strong>
     <Button size="sm" disabled={busy} onClick={onApprove}>{t('action.approve')}</Button>
-    <Button size="sm" variant="outline" disabled={busy} onClick={onReturn}>{t('action.return')}</Button>
+    <Button size="sm" variant="outline" disabled={busy} onClick={onReturn}>{returnLabel??t('action.return')}</Button>
     <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>{t('batch.clear')}</Button>
   </div>;
 }

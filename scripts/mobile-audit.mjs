@@ -10,7 +10,7 @@ import {join} from 'node:path';
 const base=process.env.APP_URL||'http://127.0.0.1:3000';
 const email=process.env.SEED_ADMIN_EMAIL;
 const password=process.env.SEED_ADMIN_PASSWORD;
-const routes=['/','/site','/projects','/workers','/timesheets','/timesheets/new','/tasks','/board','/calendar','/safety','/safety/new','/daily-logs','/daily-logs/new','/change-orders','/change-orders/new','/settings','/users','/more','/approvals','/offline'];
+const routes=['/','/site','/projects','/workers','/timesheets','/timesheets/new','/tasks','/board','/calendar','/safety','/safety/new','/daily-logs','/daily-logs/new','/change-orders','/change-orders/new','/cost-codes','/cost-codes/new','/job-costing','/settings','/users','/more','/approvals','/offline'];
 const viewports=[{w:390,h:844},{w:430,h:932}];
 const report={fsM1:[],fsM3:[],fsM3Focus:[],fsM4:[],fsM5:[],fsM24:[],ok:true};
 

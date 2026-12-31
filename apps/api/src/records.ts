@@ -1,33 +1,36 @@
-import {BadRequestException,Body,ConflictException,Controller,ForbiddenException,Get,HttpException,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
+import {BadRequestException,Body,ConflictException,Controller,Delete,ForbiddenException,Get,HttpException,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import type {Response} from 'express';
-import {calculateCents,isResource,mayTransition,resources,validateFields,type ResourceKey} from '@fieldspan/domain';
+import {calculateCents,costCategories,dollarsToCents,isResource,mayTransition,resources,validateFields,type CostCategory,type ResourceKey} from '@fieldspan/domain';
 import {Db} from './db';
 import {IdempotencyBusyError,withIdempotencyClaim} from './idempotency';
 import {SessionGuard,type Actor,type AuthedRequest} from './security';
 import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} from './workflow';
 import {assertMutableStatus,buildDailyLogPdf,fetchOpenMeteoWeather,labourFromTimesheets,requireCloseSignature,requireReopenNote,type LabourEntry} from './daily-log';
-import {assertMutableChangeOrder,buildChangeOrderPdf,formatCoNumber,nextCoNumber,normalizeLines,requireRejectOrVoidNote,revisedContractCents,summarizeLines,type ChangeOrderLine} from './change-order';
+import {allocateNextCoNumber,assertMutableChangeOrder,buildChangeOrderPdf,formatCoNumber,normalizeLines,requireRejectOrVoidNote,revisedContractCents,summarizeLines,type ChangeOrderLine} from './change-order';
+import {budgetAmountToCents,buildJobCostPanel,committedPoCents,costCodeDeleteBlocked,jobCostPanelToCsv,nextPoNumberFromMax,receivedPoCents,type JobCostRowInput} from './job-costing';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
- clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document','daily-logs':'dailyLog','change-orders':'changeOrder',
+ clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document','daily-logs':'dailyLog','change-orders':'changeOrder','cost-codes':'costCode',
 } as const;
 type Tx=Prisma.TransactionClient;
 type Row=Record<string,any> & {id:string;orgId:string;version:number}; // Dynamic delegate selected exclusively from the typed whitelist.
-type Delegate={findMany:(args:any)=>Promise<Row[]>;findFirst:(args:any)=>Promise<Row|null>;count:(args:any)=>Promise<number>;create:(args:any)=>Promise<Row>;updateMany:(args:any)=>Promise<{count:number}>};
+type Delegate={findMany:(args:any)=>Promise<Row[]>;findFirst:(args:any)=>Promise<Row|null>;count:(args:any)=>Promise<number>;create:(args:any)=>Promise<Row>;updateMany:(args:any)=>Promise<{count:number}>;delete:(args:any)=>Promise<Row>};
 const model=(tx:Tx,key:ResourceKey)=>tx[models[key]] as unknown as Delegate;
 const select=(key:ResourceKey)=>{
  const result:Record<string,boolean>={id:true,orgId:true,createdAt:true,updatedAt:true,createdBy:true,version:true};
  for(const f of resources[key].fields)result[f.key]=true;
  if(resources[key].statuses)Object.assign(result,{status:true,decisionNote:true,approvedAt:true,approvedBy:true});
  if(['timesheets','material-usage','purchase-orders'].includes(key))result.amountCents=true;
+ if(['timesheets','material-usage','purchase-orders'].includes(key))result.costCodeId=true;
  if(key==='purchase-orders')result.poNumber=true;
  if(key==='safety')result.signedAt=true;
  if(key==='documents')Object.assign(result,{fileName:true,mimeType:true});
  if(key==='daily-logs')Object.assign(result,{labourSnapshot:true,photos:true,closedAt:true,closedBy:true,workerId:true});
  if(key==='change-orders')Object.assign(result,{coNumber:true,lines:true,costTotalCents:true,priceTotalCents:true,attachments:true,scheduleImpactDays:true});
+ if(key==='cost-codes'){delete result.budgetedAmount;result.budgetedCents=true;result.code=true;result.description=true;result.category=true;result.status=true;result.notes=true;result.projectId=true;}
  return result;
 };
 const version=z.number().int().positive();
@@ -71,6 +74,7 @@ export class RecordService{
  assertCreateInput(key:ResourceKey,a:Actor,body:unknown){
   const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
   if(a.role==='WORKER'&&!(resources[key].worker==='create'||resources[key].worker==='project'))throw denied();
+  if(key==='cost-codes'&&a.role==='WORKER')throw denied();
   const raw={...parsed.data};
   if(a.role==='WORKER'){
    if(!a.workerId)throw denied();
@@ -124,16 +128,20 @@ export class RecordService{
   return items.map(i=>({...i,authorName:typeof i.createdBy==='string'?byId.get(i.createdBy)??null:null}));
  }
  async list(key:ResourceKey,a:Actor,offset=0,limit=100){
+  if(key==='cost-codes'&&a.role==='WORKER')throw denied();
   const where=await this.scope(this.db,key,a);
   const delegate=model(this.db,key);
   const [items,total]=await Promise.all([delegate.findMany({where,select:select(key),orderBy:{createdAt:'desc'},skip:offset,take:limit}),delegate.count({where})]);
   if(a.role==='WORKER'&&key==='projects')for(const item of items)delete item.contractValue;
+  if(key==='cost-codes')for(const item of items)(item as any).budgetedAmount=Number(item.budgetedCents??0)/100;
   if(key==='daily-logs'||key==='change-orders')return {items:await this.withAuthorNames(items as Row[]),total,offset,limit};
   return {items,total,offset,limit};
  }
  async one(tx:Tx,key:ResourceKey,a:Actor,id:string){
+  if(key==='cost-codes'&&a.role==='WORKER')throw denied();
   const row=await model(tx,key).findFirst({where:{...await this.scope(tx,key,a),id},select:select(key)});
   if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;
+  if(key==='cost-codes')(row as any).budgetedAmount=Number(row.budgetedCents??0)/100;
   if(key==='daily-logs'||key==='change-orders'){
    const [enriched]=await this.withAuthorNames([row as Row]);
    return enriched;
@@ -145,7 +153,7 @@ export class RecordService{
   const values:Record<string,{id:string;label:string}[]>={};
   await Promise.all(resources[key].fields.filter(f=>f.ref).map(async f=>{
    try{const rows=await this.list(f.ref!,a,0,200);
-    values[f.key]=rows.items.map(row=>({id:row.id,label:String(row.name??row.code??row.activity??(row.workDate?String(row.workDate)+' · '+String(row.projectId??'').slice(0,8):row.id))}));
+    values[f.key]=rows.items.map(row=>({id:row.id,label:String(row.name??(row.code&&row.description?String(row.code)+' — '+String(row.description):null)??row.code??row.activity??(row.workDate?String(row.workDate)+' · '+String(row.projectId??'').slice(0,8):row.id))}));
    }catch(e){if(!(e instanceof ForbiddenException))throw e;values[f.key]=[];}
   }));return values;
  }
@@ -178,6 +186,15 @@ export class RecordService{
   if(key==='qualifications'&&data.expires&&data.expires<data.issued)throw new BadRequestException('Expiry must follow issue date.');
   if(['tasks','progress'].includes(key)&&n(data.completedQty)>n(data.targetQty))throw new BadRequestException('Completed quantity exceeds target.');
   if(key==='purchase-orders'&&n(data.receivedQty)>n(data.quantity))throw new BadRequestException('Received quantity exceeds order quantity.');
+  if(key==='cost-codes'){
+   if(data.category&&!costCategories.includes(data.category as CostCategory))throw new BadRequestException('Invalid cost category.');
+   if(data.code&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(String(data.code)))throw new BadRequestException('Cost code must be 1–32 alphanumeric characters.');
+  }
+  if(data.costCodeId&&data.projectId){
+   const code=await tx.costCode.findFirst({where:{id:data.costCodeId,orgId:a.orgId},select:{projectId:true,status:true}});
+   if(!code)throw new BadRequestException('Cost code is invalid.');
+   if(code.projectId!==data.projectId)throw new BadRequestException('Cost code must belong to the selected project.');
+  }
  }
  private async pullLabour(tx:Tx,orgId:string,projectId:string,workDate:string):Promise<LabourEntry[]>{
   const rows=await tx.timesheet.findMany({
@@ -232,9 +249,15 @@ export class RecordService{
    await this.maybeWeather(tx,a,data);
   }
   if(key==='change-orders'){
-   const schedule=Math.round(Number(all.scheduleImpactDays??0));
+   const schedule=Math.trunc(Number(all.scheduleImpactDays??0));
    if(!Number.isFinite(schedule)||schedule<0||schedule>3650)throw new BadRequestException('Schedule impact must be between 0 and 3650 days.');
    data.scheduleImpactDays=schedule;
+  }
+  if(key==='cost-codes'){
+   if(a.role==='WORKER')throw denied();
+   const amount=data.budgetedAmount??(old as any)?.budgetedAmount??Number(old?.budgetedCents??0)/100;
+   data.budgetedCents=budgetAmountToCents(amount as number|string);
+   delete data.budgetedAmount;
   }
   return data;
  }
@@ -258,6 +281,7 @@ export class RecordService{
  async create(key:ResourceKey,a:Actor,body:unknown){
   const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
   if(a.role==='WORKER'&&!(resources[key].worker==='create'||resources[key].worker==='project'))throw denied();
+  if(key==='cost-codes'&&a.role==='WORKER')throw denied();
   const raw={...parsed.data};
   if(a.role==='WORKER'){
    if(!a.workerId)throw denied();
@@ -270,48 +294,46 @@ export class RecordService{
   }
   const data=validateFields(key,raw);
   if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
-  const attempt=async():Promise<Row>=>{
-   return this.db.$transaction(async tx=>{
-    await this.validateRelations(tx,key,a,data);
-    const resolved=await this.derived(tx,key,a,data);
-    if(key==='purchase-orders'){
-     const last=await tx.purchaseOrder.findFirst({where:{orgId:a.orgId},orderBy:{poNumber:'desc'},select:{poNumber:true}});
-     resolved.poNumber=(last?.poNumber??0)+1;
+  return this.db.$transaction(async tx=>{
+   await this.validateRelations(tx,key,a,data);
+   if(key==='change-orders'&&lines){
+    for(const line of lines){
+     if(!line.costCodeId)continue;
+     const code=await tx.costCode.findFirst({where:{id:line.costCodeId,orgId:a.orgId},select:{projectId:true}});
+     if(!code||code.projectId!==String(data.projectId))throw new BadRequestException('Cost code on a line must belong to the project.');
     }
-    if(key==='daily-logs'&&!resolved.photos)resolved.photos=[];
-    if(key==='change-orders'&&lines){
-     const totals=summarizeLines(lines);
-     resolved.lines=lines;
-     resolved.costTotalCents=totals.costTotalCents;
-     resolved.priceTotalCents=totals.priceTotalCents;
-     if(!resolved.attachments)resolved.attachments=[];
-     const last=await tx.changeOrder.findFirst({where:{orgId:a.orgId,projectId:String(resolved.projectId)},orderBy:{coNumber:'desc'},select:{coNumber:true}});
-     resolved.coNumber=nextCoNumber(last?.coNumber);
-    }
+   }
+   const resolved=await this.derived(tx,key,a,data);
+   if(key==='purchase-orders'){
+    // COALESCE(MAX(poNumber),0)+1 — ignores null poNumber rows (NULLS LAST / aggregate max).
+    const agg=await tx.purchaseOrder.aggregate({where:{orgId:a.orgId},_max:{poNumber:true}});
+    resolved.poNumber=nextPoNumberFromMax(agg._max.poNumber);
+   }
+   if(key==='daily-logs'&&!resolved.photos)resolved.photos=[];
+   if(key==='change-orders'&&lines){
+    const totals=summarizeLines(lines);
+    resolved.lines=lines;
+    resolved.costTotalCents=totals.costTotalCents;
+    resolved.priceTotalCents=totals.priceTotalCents;
+    if(!resolved.attachments)resolved.attachments=[];
+    resolved.coNumber=await allocateNextCoNumber((s,...v)=>tx.$queryRaw(s,...v),a.orgId,String(resolved.projectId));
+   }
+   try{
     const row=await model(tx,key).create({data:{...resolved,orgId:a.orgId,createdBy:a.id},select:select(key)});
     await this.audit(tx,a,key,row.id,'CREATE');
     await this.workflowEvent(tx,a,key,row.id,'CREATE',null,String(row.status??'DRAFT'),null);
+    if(key==='cost-codes')(row as any).budgetedAmount=Number(row.budgetedCents??0)/100;
     return row;
-   });
-  };
-  try{
-   return await attempt();
-  }catch(e){
-   if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='daily-logs'){
-    throw new ConflictException('A daily log already exists for this project and date.');
-   }
-   // Concurrent CO numbering: retry once with a fresh max+1 inside a new transaction.
-   if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='change-orders'){
-    try{return await attempt();}
-    catch(e2){
-     if(e2 instanceof Prisma.PrismaClientKnownRequestError&&e2.code==='P2002'){
-      throw new ConflictException('Could not allocate a unique change order number. Retry.');
-     }
-     throw e2;
+   }catch(e){
+    if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='daily-logs'){
+     throw new ConflictException('A daily log already exists for this project and date.');
     }
+    if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='cost-codes'){
+     throw new ConflictException('A cost code with this code already exists on the project.');
+    }
+    throw e;
    }
-   throw e;
-  }
+  });
  }
  async update(key:ResourceKey,a:Actor,id:string,body:unknown){
   const parsed=fieldInput.parse(body);if(!parsed.version)throw new BadRequestException('Record version is required.');
@@ -566,7 +588,7 @@ export class RecordService{
   if(!project)throw new NotFoundException('Project not found.');
   const approved=await this.db.changeOrder.findMany({where:{orgId:a.orgId,projectId,status:'APPROVED'},select:{id:true,coNumber:true,title:true,priceTotalCents:true,scheduleImpactDays:true,approvedAt:true},orderBy:{coNumber:'asc'}});
   const approvedCents=approved.reduce((n,r)=>n+Number(r.priceTotalCents??0),0);
-  const originalCents=Math.round(Number(project.contractValue)*100);
+  const originalCents=dollarsToCents(Number(project.contractValue));
   const history=await this.db.projectContractValueHistory.findMany({where:{orgId:a.orgId,projectId},orderBy:{createdAt:'asc'},take:200});
   return {
    projectId:project.id,
@@ -580,6 +602,90 @@ export class RecordService{
    approvedChangeOrders:approved.map(r=>({...r,coLabel:formatCoNumber(r.coNumber),priceTotalCents:Number(r.priceTotalCents)})),
    history:history.map(h=>({...h,fromCents:Number(h.fromCents),toCents:Number(h.toCents),coLabel:h.changeOrderId?undefined:undefined})),
   };
+ }
+ async jobCosting(a:Actor,projectId:string){
+  if(a.role==='WORKER')throw denied();
+  const project=await this.db.project.findFirst({where:{id:projectId,orgId:a.orgId},select:{id:true,name:true,code:true,startDate:true,endDate:true}});
+  if(!project)throw new NotFoundException('Project not found.');
+  const asOfDate=new Date().toISOString().slice(0,10);
+  const [codes,timesheets,usages,orders,changeOrders]=await Promise.all([
+   this.db.costCode.findMany({where:{orgId:a.orgId,projectId},orderBy:{code:'asc'}}),
+   this.db.timesheet.findMany({where:{orgId:a.orgId,projectId,status:'APPROVED'},select:{costCodeId:true,amountCents:true,payMode:true,hours:true,quantity:true,rate:true}}),
+   this.db.materialUsage.findMany({where:{orgId:a.orgId,projectId},select:{costCodeId:true,amountCents:true}}),
+   this.db.purchaseOrder.findMany({where:{orgId:a.orgId,projectId,status:{in:['APPROVED','ORDERED','PART_RECEIVED','RECEIVED']}},select:{costCodeId:true,quantity:true,receivedQty:true,unitCost:true,status:true,amountCents:true}}),
+   this.db.changeOrder.findMany({where:{orgId:a.orgId,projectId,status:'APPROVED'},select:{lines:true,costTotalCents:true}}),
+  ]);
+  const bucket=new Map<string|null,JobCostRowInput>();
+  const ensure=(id:string|null,meta?:{code:string;description:string;category:CostCategory|'UNALLOCATED';budgetedCents:number})=>{
+   if(!bucket.has(id))bucket.set(id,{
+    costCodeId:id,
+    code:meta?.code??'UNALLOCATED',
+    description:meta?.description??'Costs not linked to a cost code',
+    category:meta?.category??'UNALLOCATED',
+    budgetedCents:meta?.budgetedCents??0,
+    coImpactCents:0,
+    actualCents:0,
+    committedCents:0,
+   });
+   return bucket.get(id)!;
+  };
+  for(const c of codes){
+   ensure(c.id,{code:c.code,description:c.description,category:c.category as CostCategory,budgetedCents:Number(c.budgetedCents??0)});
+  }
+  for(const t of timesheets){
+   const row=ensure(t.costCodeId??null);
+   // Actual labour: use stored amountCents (already half-up from hours×rate or qty×rate).
+   row.actualCents+=Number(t.amountCents??0);
+  }
+  for(const u of usages){
+   const row=ensure(u.costCodeId??null);
+   row.actualCents+=Number(u.amountCents??0);
+  }
+  for(const o of orders){
+   const row=ensure(o.costCodeId??null);
+   row.actualCents+=receivedPoCents(Number(o.receivedQty),Number(o.unitCost));
+   if(['APPROVED','ORDERED','PART_RECEIVED'].includes(String(o.status))){
+    row.committedCents+=committedPoCents(Number(o.quantity),Number(o.receivedQty),Number(o.unitCost));
+   }
+  }
+  for(const co of changeOrders){
+   const lines=Array.isArray(co.lines)?co.lines as ChangeOrderLine[]:[];
+   let attributed=0;
+   for(const line of lines){
+    const id=line.costCodeId??null;
+    const impact=Number(line.costCents??0);
+    ensure(id).coImpactCents+=impact;
+    attributed+=impact;
+   }
+   const leftover=Number(co.costTotalCents??0)-attributed;
+   if(leftover!==0)ensure(null).coImpactCents+=leftover;
+  }
+  // Drop empty unallocated bucket when unused.
+  if(bucket.has(null)){
+   const u=bucket.get(null)!;
+   if(u.budgetedCents===0&&u.coImpactCents===0&&u.actualCents===0&&u.committedCents===0)bucket.delete(null);
+  }
+  const rows=[...bucket.values()].sort((a,b)=>{
+   if(a.costCodeId==null)return 1;
+   if(b.costCodeId==null)return -1;
+   return a.code.localeCompare(b.code);
+  });
+  return buildJobCostPanel({
+   projectId:project.id,
+   projectName:project.name,
+   projectCode:project.code,
+   startDate:project.startDate,
+   endDate:project.endDate,
+   asOfDate,
+   rows,
+  });
+ }
+ async jobCostingCsv(a:Actor,projectId:string,res:Response){
+  const panel=await this.jobCosting(a,projectId);
+  await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'job-costing',recordId:projectId,action:'EXPORT_CSV'}});
+  res.setHeader('Content-Type','text/csv; charset=utf-8');
+  res.attachment('job-costing-'+panel.projectCode+'.csv');
+  res.send(jobCostPanelToCsv(panel));
  }
  async upload(a:Actor,id:string,body:unknown){
   const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version}).strict().parse(body);
@@ -600,6 +706,35 @@ export class RecordService{
   if(!row?.attachment)throw new NotFoundException('Attachment not found.');
   res.setHeader('Content-Type','application/octet-stream');res.attachment(row.fileName||'attachment');res.send(Buffer.from(row.attachment));
  }
+ /**
+  * Delete a cost code only when unused: no timesheets, material usage, POs,
+  * change-order lines, and no budgeted amount. Otherwise 409 → inactivate.
+  */
+ async remove(key:ResourceKey,a:Actor,id:string){
+  if(key!=='cost-codes')throw new NotFoundException('Cannot DELETE.');
+  if(a.role==='WORKER')throw denied();
+  return this.db.$transaction(async tx=>{
+   const row=await this.one(tx,key,a,id);
+   const budgeted=Number(row.budgetedCents??0);
+   const [ts,po,usage,cos]=await Promise.all([
+    tx.timesheet.count({where:{orgId:a.orgId,costCodeId:id}}),
+    tx.purchaseOrder.count({where:{orgId:a.orgId,costCodeId:id}}),
+    tx.materialUsage.count({where:{orgId:a.orgId,costCodeId:id}}),
+    tx.changeOrder.findMany({where:{orgId:a.orgId,projectId:String(row.projectId)},select:{lines:true}}),
+   ]);
+   const coLines=cos.some(co=>{
+    const lines=Array.isArray(co.lines)?co.lines as {costCodeId?:string|null}[]:[];
+    return lines.some(l=>l&&l.costCodeId===id);
+   });
+   if(costCodeDeleteBlocked({budgetedCents:budgeted,timesheets:ts,purchaseOrders:po,materialUsage:usage,changeOrderLines:coLines})){
+    throw new ConflictException('Cost code is in use (budget, timesheets, purchase orders, material usage or change-order lines). Set status to INACTIVE instead of deleting.');
+   }
+   const removed=await tx.costCode.deleteMany({where:{id,orgId:a.orgId}});
+   if(!removed.count)throw new NotFoundException('Cost code not found.');
+   await this.audit(tx,a,key,id,'DELETE',{code:row.code,projectId:row.projectId});
+   return {ok:true,id};
+  });
+ }
 }
 function keyOf(key:string){if(!isResource(key))throw new NotFoundException('Resource not found.');return key;}
 @Controller('records') @UseGuards(SessionGuard)
@@ -610,6 +745,8 @@ export class RecordController{
   return this.service.weatherPreview(r.actor,projectId);
  }
  @Get('projects/:id/contract') projectContract(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.projectContract(r.actor,id);}
+ @Get('projects/:id/job-costing.csv') jobCostingCsv(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.jobCostingCsv(r.actor,id,res);}
+ @Get('projects/:id/job-costing') jobCosting(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.jobCosting(r.actor,id);}
  @Get(':resource') list(@Req()r:AuthedRequest,@Param('resource')k:string,@Query('offset')offset='0',@Query('limit')limit='100'){
   return this.service.list(keyOf(k),r.actor,z.coerce.number().int().min(0).max(100000).parse(offset),z.coerce.number().int().min(1).max(200).parse(limit));
  }
@@ -642,4 +779,7 @@ export class RecordController{
  }
  @Post('documents/:id/attachment') upload(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){return this.service.upload(r.actor,id,body);}
  @Get('documents/:id/attachment') download(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.download(r.actor,id,res);}
+ @Delete(':resource/:id') remove(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){
+  return this.service.remove(keyOf(k),r.actor,id);
+ }
 }

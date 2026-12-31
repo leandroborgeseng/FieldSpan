@@ -28,6 +28,8 @@ export function defaultPaletteActions(role:'ADMIN'|'MANAGER'|'WORKER'):PaletteAc
     items.push(
       {id:'nav-po',label:'Go to Purchase orders',group:'Navigate',keywords:'procurement',href:'/purchase-orders'},
       {id:'nav-change-orders',label:'Go to Change orders',group:'Navigate',keywords:'co contract variation',href:'/change-orders'},
+      {id:'nav-job-costing',label:'Go to Job costing',group:'Navigate',keywords:'budget actual committed cost code',href:'/job-costing'},
+      {id:'nav-cost-codes',label:'Go to Cost codes',group:'Navigate',keywords:'budget codes',href:'/cost-codes'},
       {id:'nav-finance',label:'Go to Financials',group:'Navigate',href:'/finance'},
       {id:'nav-insights',label:'Go to Insights',group:'Navigate',href:'/insights'},
       {id:'create-po',label:'New purchase order',group:'Create',href:'/purchase-orders/new'},
