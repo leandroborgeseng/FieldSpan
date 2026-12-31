@@ -108,6 +108,14 @@ const BANNED_PHRASES=[
   /Novo equipe/i,/Nuevo cuadrilla/i,/Novo taxa/i,/Nuevo tarifa/i,
   /Novo ordem/i,/Nuevo orden/i,/Novo bitácora/i,/Nuevo bitácora/i,
   /Ordered → Part Received/i,/Part Received/i,
+  // Number disagreement: "1" + plural noun (must use one-form)
+  /\b1 apontamentos\b/i,/\b1 ordens de compra\b/i,/\b1 OAs\b/,
+  /\b1 tarefas atrasadas\b/i,/\b1 pedidos enviados\b/i,/\b1 lançamentos\b/i,
+  /\b1 projetos perto\b/i,/\b1 dias\b/i,/\b1 selecionados\b/i,/\b1 pendentes\b/i,
+  /\b1 unidades\b/i,
+  /\b1 hojas de horas\b/i,/\b1 órdenes de compra\b/i,/\b1 tareas atrasadas\b/i,
+  /\b1 entradas\b/i,/\b1 proyectos cerca\b/i,/\b1 días\b/i,
+  /\b1 seleccionados\b/i,/\b1 pendientes\b/i,/\b1 requieren atención\b/i,
 ];
 
 /** Known English enum / unit tokens that must never appear raw in pt-BR/es. */

@@ -567,7 +567,7 @@ export class RecordService{
    priceTotalCents:Number(row.priceTotalCents??0),
    authorName:author?.name??author?.email??null,
    decisionNote:row.decisionNote,
-   labels:changeOrderPdfLabels(locale,coNum),
+   labels:changeOrderPdfLabels(locale,coNum,Number(row.scheduleImpactDays??0)),
   });
   await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'change-orders',recordId:id,action:'EXPORT_PDF'}});
   res.setHeader('Content-Type','application/pdf');

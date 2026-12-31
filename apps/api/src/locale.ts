@@ -1,4 +1,4 @@
-import {DEFAULT_LOCALE,resolveActiveLocale,translate,type AppLocale} from '@fieldspan/i18n';
+import {DEFAULT_LOCALE,resolveActiveLocale,translate,translatePlural,type AppLocale} from '@fieldspan/i18n';
 import type {Actor} from './security';
 
 /** Active locale for API output (errors, PDF, CSV). Disabled locales (e.g. fr-CA) → en. */
@@ -10,6 +10,10 @@ export function actorLocale(actor:Actor|null|undefined,queryLocale?:string|null)
 
 export function t(locale:AppLocale,key:string,vars?:Record<string,string|number>){
   return translate(locale,key,vars);
+}
+
+export function tp(locale:AppLocale,baseKey:string,n:number,vars?:Record<string,string|number>){
+  return translatePlural(locale,baseKey,n,vars);
 }
 
 export function dailyLogPdfLabels(locale:AppLocale){
@@ -36,14 +40,14 @@ export function dailyLogPdfLabels(locale:AppLocale){
   };
 }
 
-export function changeOrderPdfLabels(locale:AppLocale,coNumber:string){
+export function changeOrderPdfLabels(locale:AppLocale,coNumber:string,scheduleImpactDays=0){
   return {
     title:t(locale,'pdf.co.title',{number:coNumber}),
     titleLabel:t(locale,'pdf.co.titleLabel'),
     status:t(locale,'pdf.co.status'),
     author:t(locale,'pdf.co.author'),
     schedule:t(locale,'pdf.co.schedule'),
-    days:t(locale,'pdf.co.days',{n:'__N__'}),
+    days:tp(locale,'pdf.co.days',Number(scheduleImpactDays)||0),
     description:t(locale,'pdf.co.description'),
     lines:t(locale,'pdf.co.lines'),
     cost:t(locale,'pdf.co.cost'),

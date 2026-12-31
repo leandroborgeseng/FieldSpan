@@ -2,10 +2,10 @@
 import {useEffect,useState} from 'react';
 import {CloudOff,Cloud,RefreshCw,AlertTriangle,Clock3,Check} from 'lucide-react';
 import {subscribeSync,startSyncWatchers} from './sync';
-import {useI18n} from '../i18n';
+import {useI18n,pluralLabel} from '../i18n';
 
 export function ConnectionChip({hideWhenOnline=false}:{hideWhenOnline?:boolean}){
-  const {t}=useI18n();
+  const {t,locale}=useI18n();
   const [state,setState]=useState({online:true,pending:0,attention:0,syncing:false});
   useEffect(()=>{
     const stop=startSyncWatchers();
@@ -18,9 +18,9 @@ export function ConnectionChip({hideWhenOnline=false}:{hideWhenOnline?:boolean})
   let Icon=Cloud;
   let cls='conn-chip online';
   if(!state.online){label=t('status.offline');Icon=CloudOff;cls='conn-chip offline';}
-  else if(state.attention){label=t('status.attention',{n:state.attention});Icon=AlertTriangle;cls='conn-chip attention';}
+  else if(state.attention){label=pluralLabel(locale,'status.attention',state.attention);Icon=AlertTriangle;cls='conn-chip attention';}
   else if(state.syncing){label=t('status.syncing');Icon=RefreshCw;cls='conn-chip syncing';}
-  else if(state.pending){label=t('status.pending',{n:state.pending});Icon=Clock3;cls='conn-chip pending';}
+  else if(state.pending){label=pluralLabel(locale,'status.pending',state.pending);Icon=Clock3;cls='conn-chip pending';}
   else {Icon=Check;}
   return <span className={cls} role="status" aria-live="polite"><Icon size={14} className={state.syncing?'spin':''}/><span>{label}</span></span>;
 }

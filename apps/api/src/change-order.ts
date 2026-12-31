@@ -163,7 +163,7 @@ export function buildChangeOrderPdf(input:ChangeOrderPdfInput):Promise<Buffer>{
       line(input.projectName+' ('+input.projectCode+')');
       line(L.titleLabel+': '+input.title);
       line(L.status+': '+input.status+(input.authorName?' · '+L.author+': '+input.authorName:''));
-      line(L.schedule+': '+(L.days.includes('__N__')?L.days.replace('__N__',String(input.scheduleImpactDays)):L.days.includes('{n}')?L.days.replace('{n}',String(input.scheduleImpactDays)):input.scheduleImpactDays+' day(s)'));
+      line(L.schedule+': '+(L.days.includes('{n}')?L.days.replaceAll('{n}',String(input.scheduleImpactDays)):L.days));
       if(input.description){doc.moveDown(0.2);line(L.description+': '+input.description);}
       doc.moveDown(0.3);
       line(L.lines);
