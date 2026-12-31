@@ -10,6 +10,14 @@ export type IdempotencyStore={
   sleep?:(ms:number)=>Promise<void>;
 };
 
+/** Pending claim, unique race, or released-after-failure — map to HTTP 409 in the API layer. */
+export class IdempotencyBusyError extends Error{
+  constructor(message='Idempotency key is busy. Retry shortly.'){
+    super(message);
+    this.name='IdempotencyBusyError';
+  }
+}
+
 const sleepDefault=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
 
 export async function withIdempotencyClaim<T>(
@@ -29,12 +37,12 @@ export async function withIdempotencyClaim<T>(
     for(let i=0;i<maxPolls;i++){
       await sleep(pollMs);
       const row=await store.find(key);
-      if(!row)break;
+      if(!row)throw new IdempotencyBusyError();
       if(row.statusCode!==0)return row.response as T;
     }
     const again=await store.find(key);
     if(again&&again.statusCode!==0)return again.response as T;
-    throw new Error('Idempotency key is still processing. Retry shortly.');
+    throw new IdempotencyBusyError();
   };
 
   const existing=await store.find(key);

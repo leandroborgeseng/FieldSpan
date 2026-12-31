@@ -63,6 +63,7 @@ for(const vp of viewports){
         ...measure('.subnav > a, .subnav > button'),
         ...measure('.nav-line > button'),
         ...measure('a.attachment'),
+        ...measure('.sidebar-brand a'),
       ].map(x=>({...x,ok:x.w>=44&&x.h>=44}));
     });
     const focusBad=focusTargets.filter(x=>!x.ok);
