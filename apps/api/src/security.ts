@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import type {Request,Response} from 'express';
 import { z } from 'zod';
 import type {Role} from '@fieldspan/domain';
-import {normalizeLocale} from '@fieldspan/i18n';
+import {isEnabledLocale,normalizeLocale} from '@fieldspan/i18n';
 import {API_ERROR_CODES,bad,unauthorized} from './api-error';
 const scrypt=promisify(scryptCb);
 export const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
@@ -90,8 +90,13 @@ export class AuthController {
  @Patch('locale') @UseGuards(SessionGuard)
  async locale(@Req()req:AuthedRequest,@Body()body:unknown){
   const p=z.object({locale:z.string().nullable()}).strict().parse(body);
-  const next=p.locale==null?null:normalizeLocale(p.locale);
-  if(p.locale!=null&&!next)throw bad(API_ERROR_CODES.GENERIC,'Unsupported locale.');
+  if(p.locale==null){
+   const user=await this.db.user.update({where:{id:req.actor.id},data:{locale:null},select:selectActor});
+   return user;
+  }
+  const next=normalizeLocale(p.locale);
+  // Accept only ENABLED_LOCALES; registered-but-disabled (e.g. fr-CA) are rejected.
+  if(!next||!isEnabledLocale(next))throw bad(API_ERROR_CODES.GENERIC,'Unsupported locale.');
   const user=await this.db.user.update({where:{id:req.actor.id},data:{locale:next},select:selectActor});
   return user;
  }

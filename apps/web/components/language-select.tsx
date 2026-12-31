@@ -22,6 +22,6 @@ export function LanguageSegmented({persist=true}:{persist?:boolean}){
     try{await patch('/auth/locale',{locale:next});}catch{/* ignore */}
   }
   return <div className="segmented" role="group" aria-label={t('locale.label')}>
-    {selectable.map(l=><button key={l} type="button" className={locale===l?'active':''} onClick={()=>void pick(l)} aria-pressed={locale===l}>{l==='pt-BR'?'PT':l==='fr-CA'?'FR':l.toUpperCase()}</button>)}
+    {selectable.map(l=><button key={l} type="button" className={locale===l?'active':''} onClick={()=>void pick(l)} aria-pressed={locale===l}>{l==='pt-BR'?'PT':l.toUpperCase()}</button>)}
   </div>;
 }

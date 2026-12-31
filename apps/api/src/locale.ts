@@ -1,8 +1,11 @@
-import {DEFAULT_LOCALE,normalizeLocale,translate,type AppLocale} from '@fieldspan/i18n';
+import {DEFAULT_LOCALE,resolveActiveLocale,translate,type AppLocale} from '@fieldspan/i18n';
 import type {Actor} from './security';
 
+/** Active locale for API output (errors, PDF, CSV). Disabled locales (e.g. fr-CA) → en. */
 export function actorLocale(actor:Actor|null|undefined,queryLocale?:string|null):AppLocale{
-  return normalizeLocale(queryLocale)??normalizeLocale(actor?.locale)??DEFAULT_LOCALE;
+  if(queryLocale!=null&&queryLocale!=='')return resolveActiveLocale(queryLocale);
+  if(actor?.locale!=null&&actor.locale!=='')return resolveActiveLocale(actor.locale);
+  return DEFAULT_LOCALE;
 }
 
 export function t(locale:AppLocale,key:string,vars?:Record<string,string|number>){

@@ -2,6 +2,7 @@
 import {createContext,useCallback,useContext,useEffect,useMemo,useState,type ReactNode} from 'react';
 import {
   DEFAULT_LOCALE,
+  ENABLED_LOCALES,
   SELECTABLE_LOCALES,
   catalogsByLocale,
   formatCad,
@@ -10,8 +11,8 @@ import {
   formatNumber,
   formatRelative,
   intlTag,
-  normalizeLocale,
   resolveAcceptLanguage,
+  resolveActiveLocale,
   translate,
   errorMessageKey,
   type AppLocale,
@@ -50,26 +51,26 @@ const Ctx=createContext<I18nValue>({
   translateError:(_c,f)=>f,
 });
 
-function readStoredLocale():Locale|null{
-  if(typeof window==='undefined')return null;
-  try{return normalizeLocale(localStorage.getItem(STORAGE_KEY));}catch{return null;}
+function readStoredLocale():Locale{
+  if(typeof window==='undefined')return DEFAULT_LOCALE;
+  try{return resolveActiveLocale(localStorage.getItem(STORAGE_KEY));}catch{return DEFAULT_LOCALE;}
 }
 
 function detectBrowserLocale():Locale{
   if(typeof navigator==='undefined')return DEFAULT_LOCALE;
   const header=(navigator.languages&&navigator.languages.length?navigator.languages.join(','):navigator.language)||'';
-  return resolveAcceptLanguage(header,SELECTABLE_LOCALES);
+  return resolveAcceptLanguage(header,ENABLED_LOCALES);
 }
 
 export function I18nProvider({children,initial,accountLocale}:{children:ReactNode;initial?:Locale|null;accountLocale?:string|null}){
-  const seed=normalizeLocale(accountLocale)??normalizeLocale(initial)??DEFAULT_LOCALE;
+  const seed=resolveActiveLocale(accountLocale??initial);
   const [locale,setLocaleState]=useState<Locale>(seed);
 
   useEffect(()=>{
-    const stored=readStoredLocale();
-    const fromAccount=normalizeLocale(accountLocale);
-    if(fromAccount){setLocaleState(fromAccount);return;}
-    if(stored){setLocaleState(stored);return;}
+    const fromAccount=accountLocale!=null&&accountLocale!==''?resolveActiveLocale(accountLocale):null;
+    if(accountLocale!=null&&accountLocale!==''){setLocaleState(fromAccount??DEFAULT_LOCALE);return;}
+    const storedRaw=typeof window!=='undefined'?(()=>{try{return localStorage.getItem(STORAGE_KEY);}catch{return null;}})():null;
+    if(storedRaw){setLocaleState(resolveActiveLocale(storedRaw));return;}
     setLocaleState(detectBrowserLocale());
   },[accountLocale]);
 
@@ -79,8 +80,7 @@ export function I18nProvider({children,initial,accountLocale}:{children:ReactNod
   },[locale]);
 
   const setLocale=useCallback((l:Locale)=>{
-    const next=normalizeLocale(l)??DEFAULT_LOCALE;
-    setLocaleState(next);
+    setLocaleState(resolveActiveLocale(l));
   },[]);
 
   const value=useMemo<I18nValue>(()=>({
