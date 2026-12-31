@@ -44,6 +44,8 @@ model Organisation {
   documentRecords         Document[]
   dailyLogRecords         DailyLog[]
   changeOrderRecords      ChangeOrder[]
+  costCodeRecords         CostCode[]
+  changeOrderCounters     ProjectChangeOrderCounter[]
   contractValueHistory    ProjectContractValueHistory[]
   idempotencyRecords      IdempotencyRecord[]
   workflowEvents          WorkflowEvent[]
@@ -182,6 +184,8 @@ model Project {
   linkedDocument_projectId         Document[]         @relation("Document_projectId")
   linkedDailyLog_projectId         DailyLog[]         @relation("DailyLog_projectId")
   linkedChangeOrder_projectId      ChangeOrder[]      @relation("ChangeOrder_projectId")
+  linkedCostCode_projectId         CostCode[]         @relation("CostCode_projectId")
+  linkedCoCounter_projectId        ProjectChangeOrderCounter[] @relation("ProjectChangeOrderCounter_projectId")
   linkedContractHistory_projectId  ProjectContractValueHistory[] @relation("ProjectContractValueHistory_projectId")
 
   @@unique([id, orgId])
@@ -359,9 +363,12 @@ model Timesheet {
   approvedAt   DateTime?
   approvedBy   String?
   amountCents  Decimal      @db.Decimal(20, 0)
+  costCodeId   String?
+  costCode     CostCode?    @relation("Timesheet_costCodeId", fields: [costCodeId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([id, orgId])
   @@index([orgId, createdAt])
+  @@index([orgId, costCodeId])
 }
 
 model Task {
@@ -463,9 +470,12 @@ model MaterialUsage {
   unitCost     Decimal      @db.Decimal(20, 4)
   notes        String?
   amountCents  Decimal      @db.Decimal(20, 0)
+  costCodeId   String?
+  costCode     CostCode?    @relation("MaterialUsage_costCodeId", fields: [costCodeId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([id, orgId])
   @@index([orgId, createdAt])
+  @@index([orgId, costCodeId])
 }
 
 model Supplier {
@@ -515,10 +525,13 @@ model PurchaseOrder {
   approvedAt   DateTime?
   approvedBy   String?
   amountCents  Decimal      @db.Decimal(20, 0)
+  costCodeId   String?
+  costCode     CostCode?    @relation("PurchaseOrder_costCodeId", fields: [costCodeId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([id, orgId])
   @@unique([orgId, poNumber])
   @@index([orgId, createdAt])
+  @@index([orgId, costCodeId])
 }
 
 model SafetyAssessment {
@@ -719,4 +732,40 @@ model ProjectContractValueHistory {
 
   @@index([orgId, projectId, createdAt])
   @@index([orgId, createdAt])
+}
+
+model CostCode {
+  id                              String          @id @default(cuid())
+  orgId                           String
+  organisation                    Organisation    @relation(fields: [orgId], references: [id])
+  createdAt                       DateTime        @default(now())
+  updatedAt                       DateTime        @updatedAt
+  createdBy                       String
+  version                         Int             @default(1)
+  projectId                       String
+  project                         Project         @relation("CostCode_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  code                            String
+  description                     String
+  category                        String
+  budgetedCents                   Decimal         @db.Decimal(20, 0) @default(0)
+  status                          String          @default("ACTIVE")
+  notes                           String?
+  linkedTimesheet_costCodeId      Timesheet[]     @relation("Timesheet_costCodeId")
+  linkedMaterialUsage_costCodeId  MaterialUsage[] @relation("MaterialUsage_costCodeId")
+  linkedPurchaseOrder_costCodeId  PurchaseOrder[] @relation("PurchaseOrder_costCodeId")
+
+  @@unique([id, orgId])
+  @@unique([orgId, projectId, code])
+  @@index([orgId, createdAt])
+  @@index([orgId, projectId])
+}
+
+model ProjectChangeOrderCounter {
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  projectId    String
+  project      Project      @relation("ProjectChangeOrderCounter_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  nextNumber   Int          @default(1)
+
+  @@id([orgId, projectId])
 }

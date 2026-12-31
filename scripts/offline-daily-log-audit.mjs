@@ -50,7 +50,7 @@ if(await page.locator('input[type=email]').count()){
   await page.waitForSelector('.app-shell',{timeout:20000});
 }
 await page.waitForFunction(()=>navigator.serviceWorker.controller!=null,{timeout:30000}).catch(()=>{});
-for(const route of ['/daily-logs','/daily-logs/new','/projects','/more']){
+for(const route of ['/daily-logs','/daily-logs/new','/projects','/job-costing','/more']){
   await page.goto(base+route,{waitUntil:'networkidle'}).catch(async()=>{await page.goto(base+route,{waitUntil:'domcontentloaded'});});
   await page.waitForTimeout(900);
 }

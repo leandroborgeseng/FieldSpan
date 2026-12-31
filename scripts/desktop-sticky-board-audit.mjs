@@ -34,7 +34,7 @@ const engines=[
   {name:'chromium',launcher:chromium},
   {name:'webkit',launcher:webkit},
 ];
-const tableRoutes=['/timesheets','/purchase-orders','/approvals','/progress','/audit','/daily-logs','/change-orders'];
+const tableRoutes=['/timesheets','/purchase-orders','/approvals','/progress','/audit','/daily-logs','/change-orders','/cost-codes','/job-costing'];
 
 async function login(page){
   await page.goto(base+'/',{waitUntil:'domcontentloaded'});

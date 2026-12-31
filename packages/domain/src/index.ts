@@ -2,8 +2,10 @@ import { z } from 'zod';
 
 export type Role = 'ADMIN' | 'MANAGER' | 'WORKER';
 export type Field = { key: string; label: string; type: 'text'|'textarea'|'date'|'number'|'money'|'select'|'reference'|'email'|'checkbox'; required?: boolean; choices?: string[]; ref?: ResourceKey; initial?: string|number|boolean|''; min?: number; max?: number; precision?: number; readOnly?: boolean; };
-export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents'|'daily-logs'|'change-orders';
+export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents'|'daily-logs'|'change-orders'|'cost-codes';
 export type ResourceDefinition = { title: string; singular: string; module: string; description: string; fields: Field[]; columns: string[]; worker?: 'read'|'own'|'create'|'project'; statuses?: string[]; transitions?: Record<string,string[]>; };
+export type CostCategory = 'LABOUR'|'MATERIAL'|'EQUIPMENT'|'SUBCONTRACT'|'OTHER';
+export const costCategories: CostCategory[] = ['LABOUR','MATERIAL','EQUIPMENT','SUBCONTRACT','OTHER'];
 const text=(key:string,label:string,required=true):Field=>({key,label,type:'text',required});
 const note=(key='notes',label='Notes'):Field=>({key,label,type:'textarea'});
 const date=(key:string,label:string,required=true):Field=>({key,label,type:'date',required});
@@ -31,13 +33,13 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
  assignments:{title:'Project assignments',singular:'assignment',module:'Workforce',description:'Assign workers and crews to worksites.',worker:'own',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),text('role','Site role'),date('startDate','Start date'),select('status','Status',active)],columns:['projectId','workerId','role','startDate','status']},
  qualifications:{title:'Qualifications & training',singular:'qualification',module:'Workforce',description:'Track certifications and their expiry dates.',worker:'own',fields:[ref('workerId','Worker','workers'),text('name','Qualification'),date('issued','Issued date'),date('expires','Expiry date',false),text('evidence','Evidence reference',false),select('status','Status',['VALID','REVIEW','EXPIRED','MISSING'])],columns:['workerId','name','issued','expires','status']},
  rates:{title:'Trade codes & rates',singular:'rate',module:'Materials',description:'Configure production and labour unit rates in CAD.',worker:'read',fields:[text('code','Trade code'),text('name','Description'),select('payMode','Pay mode',['HOURLY','PIECEWORK']),select('unit','Unit',['hour','sq ft','m²','each','linear ft']),money('rate','Rate (CAD / unit)',0,4),select('status','Status',active)],columns:['code','name','payMode','unit','rate','status']},
- timesheets:{title:'Timesheet register',singular:'timesheet',module:'Timesheets',description:'Record hourly and piecework labour, submit and approve entries.',worker:'create',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),ref('locationId','Work area','locations',false),date('workDate','Work date'),select('payMode','Pay mode',['HOURLY','PIECEWORK']),num('hours','Hours worked','',24),num('quantity','Piecework quantity',''),ref('rateId','Trade / rate code','rates',false),money('rate','Pay rate (CAD)','',4),note()],columns:['workerId','projectId','workDate','payMode','hours','quantity','rate','amountCents','status'],statuses:flow,transitions:reviewTransitions},
+ timesheets:{title:'Timesheet register',singular:'timesheet',module:'Timesheets',description:'Record hourly and piecework labour, submit and approve entries.',worker:'create',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),ref('locationId','Work area','locations',false),ref('costCodeId','Cost code','cost-codes',false),date('workDate','Work date'),select('payMode','Pay mode',['HOURLY','PIECEWORK']),num('hours','Hours worked','',24),num('quantity','Piecework quantity',''),ref('rateId','Trade / rate code','rates',false),money('rate','Pay rate (CAD)','',4),note()],columns:['workerId','projectId','workDate','payMode','hours','quantity','rate','amountCents','costCodeId','status'],statuses:flow,transitions:reviewTransitions},
  tasks:{title:'Task register',singular:'task',module:'Planning',description:'Plan, assign and complete field activities.',worker:'own',fields:[text('name','Task name'),ref('projectId','Project','projects'),ref('locationId','Work area','locations',false),ref('workerId','Assigned worker','workers',false),select('priority','Priority',['NORMAL','HIGH','LOW']),date('dueDate','Due date'),num('targetQty','Target quantity'),num('completedQty','Completed quantity'),select('unit','Unit',['sq ft','m²','each','hour']),note()],columns:['name','projectId','workerId','dueDate','priority','status'],statuses:work,transitions:workTransitions},
  'work-orders':{title:'Work order register',singular:'work order',module:'Planning',description:'Create, assign and track corrective or planned work orders.',worker:'own',fields:[text('name','Work order name'),ref('projectId','Project','projects'),ref('workerId','Assigned worker','workers',false),ref('locationId','Work area','locations',false),select('priority','Priority',['NORMAL','HIGH','LOW']),date('dueDate','Due date'),note('notes','Scope of work')],columns:['name','projectId','workerId','dueDate','priority','status'],statuses:work,transitions:workTransitions},
  materials:{title:'Material catalogue',singular:'material',module:'Materials',description:'Standardise item codes, measurements and unit costs.',fields:[text('code','Item code'),text('name','Material name'),select('unit','Unit',['each','sheet','box','bag','sq ft','m²','linear ft']),money('unitCost','Unit cost (CAD)'),select('status','Status',active),note()],columns:['code','name','unit','unitCost','status']},
- 'material-usage':{title:'Material usage by floor',singular:'material usage',module:'Materials',description:'Record actual consumption by project and location.',fields:[ref('projectId','Project','projects'),ref('locationId','Location','locations',false),ref('materialId','Material','materials'),date('workDate','Usage date'),num('quantity','Quantity'),money('unitCost','Unit cost (CAD)'),note()],columns:['projectId','locationId','materialId','workDate','quantity','unitCost','amountCents']},
+ 'material-usage':{title:'Material usage by floor',singular:'material usage',module:'Materials',description:'Record actual consumption by project and location.',fields:[ref('projectId','Project','projects'),ref('locationId','Location','locations',false),ref('materialId','Material','materials'),ref('costCodeId','Cost code','cost-codes',false),date('workDate','Usage date'),num('quantity','Quantity'),money('unitCost','Unit cost (CAD)'),note()],columns:['projectId','locationId','materialId','workDate','quantity','unitCost','amountCents','costCodeId']},
  suppliers:{title:'Supplier directory',singular:'supplier',module:'Procurement',description:'Maintain supplier contact and commercial details.',fields:[text('name','Supplier name'),text('contact','Contact name',false),{key:'email',label:'Email',type:'email'},text('phone','Phone',false),text('city','City'),select('province','Province',provinces,'Ontario'),select('status','Status',active),note()],columns:['name','contact','city','province','status']},
- 'purchase-orders':{title:'Purchase orders',singular:'purchase order',module:'Procurement',description:'Submit, authorise, order and receive material purchases.',fields:[ref('projectId','Project','projects'),ref('supplierId','Supplier','suppliers'),ref('materialId','Material','materials'),date('requiredDate','Required delivery'),num('quantity','Ordered quantity',1),money('unitCost','Unit cost (CAD)'),num('receivedQty','Received quantity'),note()],columns:['poNumber','supplierId','projectId','requiredDate','quantity','amountCents','status'],statuses:['DRAFT','SUBMITTED','APPROVED','RETURNED','ORDERED','PART_RECEIVED','RECEIVED'],transitions:{...reviewTransitions,APPROVED:['ORDERED'],ORDERED:['PART_RECEIVED','RECEIVED'],PART_RECEIVED:['PART_RECEIVED','RECEIVED'],RECEIVED:[]}},
+ 'purchase-orders':{title:'Purchase orders',singular:'purchase order',module:'Procurement',description:'Submit, authorise, order and receive material purchases.',fields:[ref('projectId','Project','projects'),ref('supplierId','Supplier','suppliers'),ref('materialId','Material','materials'),ref('costCodeId','Cost code','cost-codes',false),date('requiredDate','Required delivery'),num('quantity','Ordered quantity',1),money('unitCost','Unit cost (CAD)'),num('receivedQty','Received quantity'),note()],columns:['poNumber','supplierId','projectId','requiredDate','quantity','amountCents','costCodeId','status'],statuses:['DRAFT','SUBMITTED','APPROVED','RETURNED','ORDERED','PART_RECEIVED','RECEIVED'],transitions:{...reviewTransitions,APPROVED:['ORDERED'],ORDERED:['PART_RECEIVED','RECEIVED'],PART_RECEIVED:['PART_RECEIVED','RECEIVED'],RECEIVED:[]}},
  safety:{title:'Daily JHA register',singular:'JHA',module:'Safety',description:'Capture job hazards, risk controls, inspections and worker sign-off.',worker:'create',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),ref('locationId','Work area','locations',false),date('workDate','Work date'),text('activity','Work activity'),note('hazards','Identified hazards'),note('controls','Risk controls'),select('risk','Residual risk',['LOW','MEDIUM','HIGH']),check('inspection','Required equipment inspections completed'),check('acknowledged','I have reviewed and acknowledge this assessment')],columns:['projectId','workerId','workDate','activity','risk','status'],statuses:flow,transitions:reviewTransitions},
  incidents:{title:'Incidents & corrective actions',singular:'incident',module:'Safety',description:'Log safety observations, incidents and follow-up actions.',fields:[ref('projectId','Project','projects'),date('workDate','Incident date'),select('severity','Classification',['NEAR_MISS','FIRST_AID','INCIDENT','OBSERVATION']),text('name','Summary'),note('notes','Details'),note('correctiveAction','Corrective action'),ref('workerId','Assigned owner','workers',false),date('dueDate','Target close date',false)],columns:['name','projectId','workDate','severity','dueDate','status'],statuses:work,transitions:workTransitions},
  progress:{title:'Progress by floor & trade',singular:'progress record',module:'Progress',description:'Capture planned and actual quantities per trade and area.',fields:[ref('projectId','Project','projects'),ref('locationId','Work area','locations'),text('trade','Trade'),date('workDate','As-of date'),num('targetQty','Planned quantity'),num('completedQty','Completed quantity'),select('unit','Unit',['sq ft','m²','each','linear ft']),note()],columns:['projectId','locationId','trade','workDate','targetQty','completedQty','unit']},
@@ -67,6 +69,15 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
   note('description','Description'),
   num('scheduleImpactDays','Schedule impact (days)',0,3650,0),
  ],columns:['coNumber','title','projectId','priceTotalCents','scheduleImpactDays','status','authorName'],statuses:changeOrderStatuses,transitions:changeOrderTransitions},
+ 'cost-codes':{title:'Cost codes & budget',singular:'cost code',module:'Projects',description:'Project cost codes with budgeted CAD amounts by category for job costing.',fields:[
+  ref('projectId','Project','projects'),
+  text('code','Cost code'),
+  text('description','Description'),
+  select('category','Category',costCategories,'LABOUR'),
+  money('budgetedAmount','Budgeted amount (CAD)',0),
+  select('status','Status',active),
+  note(),
+ ],columns:['code','description','projectId','category','budgetedCents','status']},
 };
 export const resourceKeys=Object.keys(resources) as ResourceKey[];
 export const isResource=(key:string):key is ResourceKey=>Object.prototype.hasOwnProperty.call(resources,key);
@@ -96,11 +107,52 @@ export function validateFields(key:ResourceKey,value:unknown,partial=false) {
  }
  return z.object(shape).strict().parse(value) as Record<string,string|number|boolean|null|undefined>;
 }
-export function calculateCents(quantity:number,rate:number):number {
- if(!Number.isFinite(quantity)||!Number.isFinite(rate)||quantity<0||rate<0) throw new Error('Invalid amount');
- const q=BigInt(Math.round(quantity*100)); const r=BigInt(Math.round(rate*10000));
- const cents=(q*r+5000n)/10000n;
- if(cents>BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Amount too large');
+/**
+ * CAD money helpers.
+ * Rounding rule: **half-up** (ties away from zero / toward +∞ for positive amounts).
+ * Values are converted through decimal strings so IEEE-754 drift (e.g. 1.005×100)
+ * never feeds Math.round. All intermediate math uses BigInt; results are Int cents.
+ */
+export function decimalToScaledInt(value:number|string,scale:number):bigint {
+ if(scale<0||scale>12||!Number.isInteger(scale))throw new Error('Invalid scale');
+ let raw:string;
+ if(typeof value==='number'){
+  if(!Number.isFinite(value)||value<0)throw new Error('Invalid amount');
+  raw=Object.is(value,-0)?'0':String(value);
+  if(/e/i.test(raw))raw=value.toFixed(Math.min(scale+8,20));
+ }else{
+  raw=String(value).trim();
+ }
+ if(!/^\d+(\.\d+)?$/.test(raw))throw new Error('Invalid amount');
+ const [whole,frac='']=raw.split('.');
+ const padded=(frac+'0'.repeat(scale)).slice(0,scale);
+ const extra=frac.slice(scale);
+ let n=BigInt(whole+padded||'0');
+ if(extra.length&&extra[0]>='5')n+=1n;
+ return n;
+}
+/** Dollars → integer CAD cents (half-up). */
+export function dollarsToCents(dollars:number|string):number {
+ const cents=decimalToScaledInt(dollars,2);
+ if(cents>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Amount too large');
+ return Number(cents);
+}
+/** Integer half-up division for non-negative BigInt numerators. */
+export function divHalfUp(numerator:bigint,denominator:bigint):bigint {
+ if(denominator<=0n)throw new Error('Invalid divisor');
+ if(numerator<0n)throw new Error('Invalid amount');
+ return (numerator+denominator/2n)/denominator;
+}
+/**
+ * quantity × unit price → CAD cents (half-up).
+ * Quantity and rate accept up to 4 decimal places each (fixed-point ×10⁴).
+ */
+export function calculateCents(quantity:number|string,rate:number|string):number {
+ const q=decimalToScaledInt(quantity,4);
+ const r=decimalToScaledInt(rate,4);
+ // (q/1e4)*(r/1e4) dollars = q*r/1e8 dollars = q*r/1e6 cents
+ const cents=divHalfUp(q*r,1_000_000n);
+ if(cents>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Amount too large');
  return Number(cents);
 }
 export function mayTransition(key:ResourceKey,from:string,to:string,role:Role):boolean {

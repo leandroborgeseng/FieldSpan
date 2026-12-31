@@ -3,7 +3,7 @@
 import PDFDocument from 'pdfkit';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
-import {calculateCents} from '@fieldspan/domain';
+import {calculateCents,dollarsToCents} from '@fieldspan/domain';
 import {dailyLogFontPath,extractPdfText} from './daily-log';
 
 export type ChangeOrderLineInput={
@@ -12,11 +12,13 @@ export type ChangeOrderLineInput={
   unit:string;
   unitCost:number;
   unitPrice:number;
+  costCodeId?:string|null;
 };
 
 export type ChangeOrderLine=ChangeOrderLineInput&{
   costCents:number;
   priceCents:number;
+  costCodeId:string|null;
 };
 
 export type ChangeOrderPdfInput={
@@ -44,12 +46,31 @@ export function nextCoNumber(last:number|null|undefined){
   return (typeof last==='number'&&last>0?last:0)+1;
 }
 
-/** Serialize concurrent allocation attempts into sequential unique numbers. */
+/** Serialize concurrent allocation attempts into sequential unique numbers (pure helper for tests). */
 export function allocateCoNumbers(count:number,startingAfter:number){
   const out:number[]=[];
   let n=startingAfter;
   for(let i=0;i<count;i++){n+=1;out.push(n);}
   return out;
+}
+
+type RawQuery= <T=unknown>(strings:TemplateStringsArray,...values:unknown[])=>Promise<T>;
+
+/**
+ * Allocate the next CO number for a project using an atomic counter row:
+ * INSERT … ON CONFLICT DO UPDATE … RETURNING (nextNumber - 1).
+ * Safe under concurrent creates; no max+1 race.
+ */
+export async function allocateNextCoNumber(raw:RawQuery,orgId:string,projectId:string):Promise<number>{
+  const rows=await raw<{allocated:number|bigint}[]>`
+    INSERT INTO "ProjectChangeOrderCounter" ("orgId","projectId","nextNumber")
+    VALUES (${orgId},${projectId},2)
+    ON CONFLICT ("orgId","projectId")
+    DO UPDATE SET "nextNumber"="ProjectChangeOrderCounter"."nextNumber"+1
+    RETURNING ("nextNumber"-1) AS "allocated"`;
+  const n=Number(rows[0]?.allocated);
+  if(!Number.isInteger(n)||n<1)throw new Error('Failed to allocate change order number.');
+  return n;
 }
 
 export function normalizeLines(raw:unknown):ChangeOrderLine[]{
@@ -64,13 +85,16 @@ export function normalizeLines(raw:unknown):ChangeOrderLine[]{
     const quantity=Number(row.quantity);
     const unitCost=Number(row.unitCost);
     const unitPrice=Number(row.unitPrice);
+    const costCodeRaw=row.costCodeId;
+    const costCodeId=costCodeRaw==null||costCodeRaw===''?null:String(costCodeRaw);
     if(!description||description.length>500)throw new Error('Line '+(index+1)+' needs a description.');
     if(!Number.isFinite(quantity)||quantity<=0||quantity>1e7)throw new Error('Line '+(index+1)+' quantity must be positive.');
     if(!Number.isFinite(unitCost)||unitCost<0||unitCost>1e8)throw new Error('Line '+(index+1)+' unit cost is invalid.');
     if(!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>1e8)throw new Error('Line '+(index+1)+' unit price is invalid.');
-    const costCents=calculateCents(quantity,unitCost);
-    const priceCents=calculateCents(quantity,unitPrice);
-    return {description,quantity,unit,unitCost,unitPrice,costCents,priceCents};
+    // Pass original string/number through calculateCents (half-up BigInt) — no float product.
+    const costCents=calculateCents(row.quantity as number|string,row.unitCost as number|string);
+    const priceCents=calculateCents(row.quantity as number|string,row.unitPrice as number|string);
+    return {description,quantity,unit,unitCost,unitPrice,costCents,priceCents,costCodeId};
   });
 }
 
@@ -81,8 +105,8 @@ export function summarizeLines(lines:ChangeOrderLine[]){
   return {costTotalCents,priceTotalCents,lineCount:lines.length,scheduleImpactDays};
 }
 
-export function revisedContractCents(originalValueDollars:number,approvedAmountCents:number){
-  const originalCents=Math.round(Number(originalValueDollars||0)*100);
+export function revisedContractCents(originalValueDollars:number|string,approvedAmountCents:number){
+  const originalCents=dollarsToCents(originalValueDollars??0);
   return originalCents+approvedAmountCents;
 }
 

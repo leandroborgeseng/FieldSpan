@@ -8,6 +8,7 @@ import {api,post,message,ApiError,type Actor} from './api';
 import {Logo,Button,Loading,ErrorBox,Empty} from './ui';
 import {RecordList,RecordEditor,ApprovalsPage} from './record-pages';
 import {OverviewPage,FinancePage,SettingsPage,UsersPage,AuditPage,SummaryPage,CalendarPage,SchedulePage,SiteOperationsPage} from './workspace-pages';
+import {JobCostingPage} from './job-costing-page';
 import {bottomNavFor,moreItemsFor,pageTitleKey} from './nav';
 import {I18nProvider,useI18n} from './i18n';
 import {ConnectionChip} from './offline/status';
@@ -28,7 +29,7 @@ type NavItem={label:string;labelKey?:string;path:string;icon:typeof LayoutDashbo
 const managers=['ADMIN','MANAGER'];const admins=['ADMIN'];
 const nav:NavItem[]=[
  {label:'Overview',labelKey:'nav.overview',path:'/',icon:LayoutDashboard,children:[{label:'Site operations',labelKey:'nav.site',path:'/site'}]},
- {label:'Projects',labelKey:'nav.projects',path:'/projects',icon:Building2,children:[{label:'Project schedule',labelKey:'nav.schedule',path:'/schedule'},{label:'Buildings, floors & units',labelKey:'nav.locations',path:'/locations'},{label:'Builders & clients',labelKey:'nav.clients',path:'/clients',roles:managers},{label:'Change orders',labelKey:'nav.changeOrders',path:'/change-orders',roles:managers}]},
+ {label:'Projects',labelKey:'nav.projects',path:'/projects',icon:Building2,children:[{label:'Project schedule',labelKey:'nav.schedule',path:'/schedule'},{label:'Buildings, floors & units',labelKey:'nav.locations',path:'/locations'},{label:'Builders & clients',labelKey:'nav.clients',path:'/clients',roles:managers},{label:'Change orders',labelKey:'nav.changeOrders',path:'/change-orders',roles:managers},{label:'Cost codes',labelKey:'nav.costCodes',path:'/cost-codes',roles:managers},{label:'Job costing',labelKey:'nav.jobCosting',path:'/job-costing',roles:managers}]},
  {label:'Workforce',labelKey:'nav.workforce',path:'/workers',icon:Users,roles:managers,children:[{label:'Crews',labelKey:'nav.crews',path:'/crews'},{label:'Assignments',labelKey:'nav.assignments',path:'/assignments'},{label:'Qualifications',labelKey:'nav.qualifications',path:'/qualifications'}]},
  {label:'Timesheets',labelKey:'nav.timesheets',path:'/timesheets',icon:Clock3,children:[{label:'Weekly summary',labelKey:'nav.weekly',path:'/weekly'},{label:'Approval queue',labelKey:'nav.approvals',path:'/approvals',roles:managers}]},
  {label:'Tasks & planning',labelKey:'nav.tasks',path:'/tasks',icon:ClipboardList,children:[{label:'Task board',labelKey:'nav.board',path:'/board'},{label:'Work calendar',labelKey:'nav.calendar',path:'/calendar'},{label:'Work orders',labelKey:'nav.workOrders',path:'/work-orders'}]},
@@ -57,6 +58,7 @@ function crumbFor(path:string,t:(k:string)=>string):{href?:string;label:string}[
   qualifications:'nav.qualifications','daily-logs':'nav.dailyLogs','change-orders':'nav.changeOrders',
  };
  if(root==='approvals'){crumbs.push({href:'/timesheets',label:t('nav.timesheets')},{label:t('nav.approvals')});return crumbs;}
+ if(root==='job-costing'){crumbs.push({href:'/projects',label:t('nav.projects')},{label:t('nav.jobCosting')});return crumbs;}
  if(map[root]){
   const href=isResource(root)?'/'+root:'/'+root;
   crumbs.push({href:parts[1]?href:undefined,label:t(map[root])});
@@ -204,6 +206,7 @@ export function Fieldspan(){
    else if(root==='users'&&actor.role==='ADMIN')page=<UsersPage/>;
    else if(root==='audit'&&actor.role==='ADMIN')page=<AuditPage/>;
    else if(root==='approvals'&&manager)page=<ApprovalsPage actor={actor}/>;
+   else if(root==='job-costing'&&manager)page=<JobCostingPage actor={actor} projectId={parts[1]}/>;
    else if(root==='weekly')page=<SummaryPage/>;
    else if(root==='calendar')page=<CalendarPage/>;
    else if(root==='schedule')page=<SchedulePage/>;
