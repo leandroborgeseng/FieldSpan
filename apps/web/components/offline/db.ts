@@ -4,7 +4,7 @@ export type OutboxStatus='pending'|'syncing'|'failed'|'conflict'|'synced';
 export type OutboxOp='create'|'update'|'transition'|'attachment';
 export type OutboxItem={
   id:string;
-  resource:'timesheets'|'safety'|'documents';
+  resource:'timesheets'|'safety'|'documents'|'daily-logs';
   op:OutboxOp;
   payload:Record<string,unknown>;
   baseVersion?:number;

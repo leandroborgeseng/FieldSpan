@@ -23,6 +23,8 @@ const routes=[
   ['timesheets-new','/timesheets/new'],
   ['safety','/safety'],
   ['safety-new','/safety/new'],
+  ['daily-logs','/daily-logs'],
+  ['daily-logs-new','/daily-logs/new'],
   ['calendar','/calendar'],
   ['users','/users'],
   ['settings','/settings'],

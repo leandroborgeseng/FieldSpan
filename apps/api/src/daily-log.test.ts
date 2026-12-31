@@ -1,0 +1,103 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assertMutableStatus,
+  buildDailyLogPdf,
+  labourFromTimesheets,
+  requireCloseSignature,
+  requireReopenNote,
+  summarizeLabour,
+  weatherCodeLabel,
+  fetchOpenMeteoWeather,
+} from './daily-log';
+
+test('labour snapshot pulls submitted and approved timesheets only',()=>{
+  const entries=labourFromTimesheets([
+    {id:'t1',workerId:'w1',hours:8,quantity:0,payMode:'HOURLY',status:'APPROVED',worker:{name:'ZZTESTE Worker',trade:'Framer'}},
+    {id:'t2',workerId:'w2',hours:4,quantity:0,payMode:'HOURLY',status:'SUBMITTED',worker:{name:'ZZTESTE Two',trade:'Taper'}},
+    {id:'t3',workerId:'w3',hours:2,quantity:0,payMode:'HOURLY',status:'DRAFT',worker:{name:'Draft',trade:'X'}},
+    {id:'t4',workerId:'w4',hours:0,quantity:100,payMode:'PIECEWORK',status:'RETURNED',worker:{name:'Ret',trade:'Y'}},
+  ]);
+  assert.equal(entries.length,2);
+  assert.deepEqual(summarizeLabour(entries),{workerCount:2,totalHours:12,entries:2});
+  assert.equal(entries[0].workerName,'ZZTESTE Worker');
+  assert.equal(entries[0].trade,'Framer');
+});
+
+test('closed logs are immutable until audited reopen',()=>{
+  assert.equal(assertMutableStatus('CLOSED')?.includes('closed'),true);
+  assert.equal(assertMutableStatus('DRAFT'),null);
+  assert.equal(assertMutableStatus('RETURNED'),null);
+  assert.ok(assertMutableStatus('SUBMITTED'));
+  assert.equal(requireCloseSignature('CLOSED',undefined)?.includes('signature'),true);
+  assert.equal(requireCloseSignature('CLOSED','  Jane Supervisor  '),null);
+  assert.equal(requireReopenNote('CLOSED','DRAFT',undefined)?.includes('reopening'),true);
+  assert.equal(requireReopenNote('CLOSED','DRAFT','Correct weather'),null);
+  assert.equal(requireReopenNote('APPROVED','CLOSED',undefined),null);
+});
+
+test('PDF generation produces a valid PDF header and key sections',()=>{
+  const pdf=buildDailyLogPdf({
+    id:'zzteste-log',
+    workDate:'2026-12-31',
+    projectName:'ZZTESTE Tower',
+    projectCode:'ZZ-01',
+    locationName:'Level 2',
+    status:'CLOSED',
+    weatherSource:'MANUAL',
+    weatherSummary:'Clear',
+    weatherTempC:-2,
+    labour:[{timesheetId:'t1',workerId:'w1',workerName:'ZZTESTE Worker',trade:'Framer',hours:8,quantity:0,payMode:'HOURLY',status:'APPROVED'}],
+    activities:'Framed corridor',
+    equipmentReceived:'Lift',
+    materialsReceived:'Studs',
+    occurrences:'None',
+    visitors:'Inspector',
+    photos:[{fileName:'site.jpg',caption:'North elevation'}],
+    supervisorSignature:'ZZTESTE Supervisor',
+    closedAt:'2026-12-31T18:00:00.000Z',
+    authorName:'admin@aion.local',
+  });
+  const text=pdf.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4'));
+  assert.ok(text.includes('FieldSpan'));
+  assert.ok(text.includes('ZZTESTE Tower'));
+  assert.ok(text.includes('Framed corridor'));
+  assert.ok(text.includes('ZZTESTE Supervisor'));
+  assert.ok(text.includes('%%EOF'));
+});
+
+test('weather code labels cover clear and rain',()=>{
+  assert.equal(weatherCodeLabel(0),'Clear');
+  assert.equal(weatherCodeLabel(63),'Moderate rain');
+});
+
+test('Open-Meteo fetch failure leaves manual weather usable',async()=>{
+  const failing=async()=>{throw new Error('offline');};
+  const result=await fetchOpenMeteoWeather('Toronto','Ontario',failing as typeof fetch);
+  assert.equal(result.ok,false);
+  assert.equal(result.source,'OPEN_METEO');
+  assert.ok(result.error);
+});
+
+test('Open-Meteo happy path maps geocode + forecast',async()=>{
+  const fake:typeof fetch=async(url)=>{
+    const u=String(url);
+    if(u.includes('geocoding')){
+      return new Response(JSON.stringify({results:[{latitude:43.65,longitude:-79.38,name:'Toronto'}]}),{status:200});
+    }
+    return new Response(JSON.stringify({current:{temperature_2m:-1.5,weather_code:0}}),{status:200});
+  };
+  const result=await fetchOpenMeteoWeather('Toronto','Ontario',fake);
+  assert.equal(result.ok,true);
+  assert.equal(result.summary,'Clear');
+  assert.equal(result.tempC,-1.5);
+  assert.ok(result.notes?.includes('Toronto'));
+});
+
+test('project+day uniqueness key is stable for concurrent create collision detection',()=>{
+  const key=(orgId:string,projectId:string,workDate:string)=>[orgId,projectId,workDate].join('|');
+  assert.equal(key('org','proj','2026-12-31'),key('org','proj','2026-12-31'));
+  assert.notEqual(key('org','proj','2026-12-31'),key('org','proj','2026-12-30'));
+  assert.notEqual(key('org','a','2026-12-31'),key('org','b','2026-12-31'));
+});

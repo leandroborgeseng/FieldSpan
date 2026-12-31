@@ -10,13 +10,15 @@ test('outbox enqueues pending timesheet and safety items once each',async()=>{
   assert.equal(hourly.quantity,0);
   await enqueueOutbox({id:'zzteste-ts-1',resource:'timesheets',op:'create',payload:hourly});
   await enqueueOutbox({id:'zzteste-jha-1',resource:'safety',op:'create',payload:{projectId:'p1',activity:'Framing',workDate:'2026-12-30'},attachment:{fileName:'site.jpg',mimeType:'image/jpeg',blob:new Blob(['zz'])}});
+  await enqueueOutbox({id:'zzteste-dl-1',resource:'daily-logs',op:'create',payload:{projectId:'p1',workDate:'2026-12-30',weatherSource:'MANUAL',activities:'Framing',occurrenceCategory:'NONE',occurrenceImpact:'NONE'},attachment:{fileName:'log.jpg',mimeType:'image/jpeg',blob:new Blob(['dl'])}});
   // Replay same idempotency key overwrites the same outbox row (no duplicate queue entry)
   await enqueueOutbox({id:'zzteste-ts-1',resource:'timesheets',op:'create',payload:hourly});
   const items=await listOutbox();
-  assert.equal(items.length,2);
+  assert.equal(items.length,3);
   assert.ok(items.every(i=>i.status==='pending'));
   assert.ok(items.some(i=>i.id==='zzteste-ts-1'&&(i.payload as {quantity:number}).quantity===0));
   assert.ok(items.some(i=>i.id==='zzteste-jha-1'&&i.attachment));
+  assert.ok(items.some(i=>i.id==='zzteste-dl-1'&&i.resource==='daily-logs'&&i.attachment));
   await clearUserOfflineData();
 });
 

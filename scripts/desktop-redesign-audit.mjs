@@ -182,7 +182,8 @@ try{
       const hasApprove=tabs.some(t=>/timesheet|feuille/i.test(t));
       const hasPo=tabs.some(t=>/purchase|bon|commande|order/i.test(t));
       const hasJha=tabs.some(t=>/jha|ast/i.test(t));
-      return {tabs,ok:hasApprove&&hasPo&&hasJha};
+      const hasDaily=tabs.some(t=>/daily|journal/i.test(t));
+      return {tabs,ok:hasApprove&&hasPo&&hasJha&&hasDaily};
     });
     await page.screenshot({path:join(outDir,`approvals-${vp.name}.png`)});
 
@@ -196,7 +197,7 @@ try{
     });
 
     // axe on key pages
-    const axeRoutes=['/','/timesheets','/approvals','/purchase-orders','/safety'];
+    const axeRoutes=['/','/timesheets','/approvals','/purchase-orders','/safety','/daily-logs'];
     const axeSerious=[];
     for(const route of axeRoutes){
       await page.goto(base+route,{waitUntil:'domcontentloaded'});
@@ -216,7 +217,7 @@ try{
   const context=await browser.newContext({viewport:{width:1366,height:768},serviceWorkers:'block'});
   const page=await context.newPage();
   await login(page);
-  for(const [route,name] of [['/','overview'],['/purchase-orders','po'],['/safety','jha'],['/does-not-exist','not-found'],['/approvals','approvals-detail']]){
+  for(const [route,name] of [['/','overview'],['/purchase-orders','po'],['/safety','jha'],['/daily-logs','daily-logs'],['/does-not-exist','not-found'],['/approvals','approvals-detail']]){
     await page.goto(base+route,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(600);
     await page.screenshot({path:join(outDir,`${name}-1366.png`)});

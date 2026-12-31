@@ -15,7 +15,8 @@
 - Daily JHA assessment, acknowledgement, recorded sign-off, review, incident/corrective-action register.
 - Document and evidence records, authenticated attachment upload and download (PDF/JPEG/PNG/WebP, 5 MB).
 - Period-filtered approved labour and material reports, payroll preparation CSV, and rule-based operational insights (not an LLM).
-- Responsive desktop and mobile field workflows. The application requires a network connection in this release.
+- Daily site logs (one per project and day) with weather (manual or Open-Meteo), labour from timesheets, activities, deliveries, delays, visitors, photos, supervisor close/signature, approval workflow and PDF export.
+- Responsive desktop and mobile field workflows. Offline PWA queue supports creating timesheets, daily JHAs and daily logs (with photos) for later sync.
 
 All user-facing copy is in English (Canada). CAD calculations do not calculate payroll taxes, overtime or legal deductions.
 

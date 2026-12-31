@@ -58,7 +58,7 @@ await page.waitForTimeout(800);
 const afterLogin=await page.evaluate(()=>({actor:!!localStorage.getItem('fs-actor-cache'),sw:!!navigator.serviceWorker.controller,keys:Object.keys(localStorage)}));
 log.push({afterLogin});
 
-for(const route of ['/timesheets','/safety','/projects','/tasks','/timesheets/new','/safety/new','/more']){
+for(const route of ['/timesheets','/safety','/daily-logs','/projects','/tasks','/timesheets/new','/safety/new','/daily-logs/new','/more']){
   await page.goto(base+route,{waitUntil:'domcontentloaded'});
   await page.waitForTimeout(700);
 }
@@ -77,7 +77,7 @@ await context.setOffline(true);
 log.push({offline:true});
 
 const checks=[];
-for(const route of ['/timesheets','/safety','/timesheets/new','/safety/new','/offline']){
+for(const route of ['/timesheets','/safety','/daily-logs','/timesheets/new','/safety/new','/daily-logs/new','/offline']){
   await page.goto(base+route,{waitUntil:'domcontentloaded'}).catch(()=>{});
   await page.waitForTimeout(800);
   const body=await page.locator('body').innerText().catch(()=> '');

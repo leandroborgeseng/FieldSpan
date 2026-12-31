@@ -55,11 +55,14 @@ test('row selection set supports multi-select for batch bar',()=>{
 test('command palette filters navigate and action commands',()=>{
   const actions=defaultPaletteActions('ADMIN');
   assert.ok(actions.some(a=>a.href==='/approvals'));
+  assert.ok(actions.some(a=>a.href==='/daily-logs'));
+  assert.ok(actions.some(a=>a.href==='/daily-logs/new'));
   assert.ok(actions.some(a=>a.group==='Create'));
   const filtered=filterPaletteActions(actions,'approv');
   assert.ok(filtered.length>=1);
   const worker=defaultPaletteActions('WORKER');
   assert.equal(worker.some(a=>a.href==='/approvals'),false);
+  assert.ok(worker.some(a=>a.href==='/daily-logs/new'));
 });
 
 test('unified approvals destinations are available to managers via palette',()=>{
