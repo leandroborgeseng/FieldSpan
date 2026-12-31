@@ -2,10 +2,21 @@
 import {useI18n,type Locale} from './i18n';
 import {patch} from './api';
 
+const ACTOR_CACHE_KEY='fs-actor-cache';
+function bumpCachedActorLocale(locale:Locale){
+  try{
+    const raw=localStorage.getItem(ACTOR_CACHE_KEY);
+    if(!raw)return;
+    const actor=JSON.parse(raw);
+    localStorage.setItem(ACTOR_CACHE_KEY,JSON.stringify({...actor,locale}));
+  }catch{/* ignore */}
+}
+
 export function LanguageSelect({persist=true,id,className}:{persist?:boolean;id?:string;className?:string}){
   const {locale,setLocale,selectable,t}=useI18n();
   async function onChange(next:Locale){
     setLocale(next);
+    bumpCachedActorLocale(next);
     if(!persist)return;
     try{await patch('/auth/locale',{locale:next});}catch{/* offline — localStorage already updated */}
   }
@@ -18,6 +29,7 @@ export function LanguageSegmented({persist=true}:{persist?:boolean}){
   const {locale,setLocale,selectable,t}=useI18n();
   async function pick(next:Locale){
     setLocale(next);
+    bumpCachedActorLocale(next);
     if(!persist)return;
     try{await patch('/auth/locale',{locale:next});}catch{/* ignore */}
   }

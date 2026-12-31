@@ -13,6 +13,7 @@ import {parseLocaleNumber} from '@fieldspan/i18n';
 import {queueCreate,rememberList,offlineList} from './offline/sync';
 import {saveDraft,getDraft} from './offline/db';
 import {buildTimesheetCreatePayload} from './timesheet-payload';
+import {buildPurchaseOrderCreatePayload,parseReceivedQty} from './po-payload';
 import {BatchActionBar,DataTable,type DataColumn} from './data-table';
 import {NUMERIC_COLUMNS} from './table-prefs';
 
@@ -377,8 +378,17 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    if(resource==='change-orders'&&!navigator.onLine){throw Error(t('co.offline'));}
    let data:Record<string,any>={};
    if(resource==='timesheets'){
-    data=buildTimesheetCreatePayload(values,worker,locale,{projectRequired:t('validation.projectRequired'),workerRequired:t('validation.workerRequired'),workDateRequired:t('validation.workDateRequired'),hoursRequired:t('validation.hoursRequired'),rateRequired:t('validation.rateRequired'),quantityRequired:t('validation.quantityRequired'),rateIdRequired:t('validation.rateIdRequired'),invalidNumber:t('validation.number')});
+    data=buildTimesheetCreatePayload(values,worker,locale,{projectRequired:t('validation.projectRequired'),workerRequired:t('validation.workerRequired'),workDateRequired:t('validation.workDateRequired'),hoursRequired:t('validation.hoursRequired'),rateRequired:t('validation.rateRequired'),quantityRequired:t('validation.quantityRequired'),rateIdRequired:t('validation.rateIdRequired'),invalidNumber:t('validation.number'),hoursPositive:t('validation.hoursPositive'),quantityPositive:t('validation.quantityPositive')});
     if(id){for(const f of def.fields){if(locked(f))delete data[f.key];}}
+   }else if(resource==='purchase-orders'&&!id){
+    data=buildPurchaseOrderCreatePayload(values,locale,{invalidNumber:t('validation.number')});
+    for(const f of def.fields){
+      if(f.key==='receivedQty'||f.key==='quantity'||f.key==='unitCost')continue;
+      if(!isVisible(f)&&f.key!=='receivedQty')continue;
+      let v=values[f.key];if(v==='')v=null;
+      if(v===null&&f.required&&isVisible(f))throw Error(t('validation.required',{field:fieldLabel(resource,f.key,f.label,locale)}));
+      if(isVisible(f))data[f.key]=v;
+    }
    }else{
     for(const f of def.fields){if(id&&locked(f))continue;if(!isVisible(f)&&f.key==='receivedQty')continue;let v=values[f.key];if(v==='')v=null;if((f.type==='number'||f.type==='money')&&v!==null&&v!==undefined&&v!==''){const n=parseLocaleNumber(v,locale);if(n===null)throw Error(t('validation.number'));v=n;}if(v===null&&f.required&&isVisible(f))throw Error(t('validation.required',{field:fieldLabel(resource,f.key,f.label,locale)}));if(isVisible(f)||(id&&data))data[f.key]=v;}
    }
@@ -420,7 +430,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
   if(!row)return;setSaving(true);setError('');setSuccess('');
   try{
    const payload:Record<string,any>={version:row.version,status,note:note||undefined};
-   if(['PART_RECEIVED','RECEIVED'].includes(status))payload.receivedQty=Number(received);
+   if(['PART_RECEIVED','RECEIVED'].includes(status)){const n=parseReceivedQty(received,locale);if(n===null)throw Error(t('validation.number'));payload.receivedQty=n;}
    if(resource==='daily-logs'&&status==='CLOSED')payload.supervisorSignature=closeSig||values.supervisorSignature;
    const updated=await post('/records/'+resource+'/'+row.id+'/transition',payload);
    setRow(updated);setValues(initialValues(resource,updated));setDecision('');setReceived('');setReturnOpen(false);setReopenOpen(false);setVoidOpen(false);setSuccess(t('action.statusUpdated'));
@@ -496,7 +506,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  </div>)}<Button type="button" variant="outline" size="sm" onClick={()=>setLines(xs=>[...xs,emptyLine()])}>{t('co.addLine')}</Button></div>}
  {(!id||resource==='documents'||((resource==='daily-logs'||resource==='change-orders')&&editable))&&photoResources.has(resource)&&<div className="field wide photo-field"><span>{resource==='change-orders'?t('co.attach'):t('photo.take')}</span><label className="button button-outline button-md photo-button" style={{cursor:'pointer'}}><Camera size={18}/> {resource==='change-orders'?t('co.attach'):t('photo.take')}<input type="file" accept={resource==='change-orders'?'image/*,application/pdf':'image/*'} capture={resource==='change-orders'?undefined:'environment'} hidden onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label>{photoUrl&&<><img className="photo-preview" src={photoUrl} alt={t('editor.photoAlt')}/><Button type="button" variant="ghost" onClick={()=>setPhoto(null)}>{t('photo.remove')}</Button></>}{photo&&!photoUrl&&<p className="muted">{photo.name}</p>}</div>}
  </div>{editable&&<div className="form-footer"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving||(resource==='change-orders'&&!online)} type="submit">{saveLabel}</Button></div>}</form>}</Card>
- <div className="stack-cards">{resource==='timesheets'&&<Kpi label={t('editor.estimatedGross')} value={row?formatCad(Number(row.amountCents)):values.payMode==='HOURLY'&&!worker&&values.hours!==''&&values.rate!==''?formatCad(calculateCents(parseLocaleNumber(values.hours,locale)??0,parseLocaleNumber(values.rate,locale)??0)):t('editor.calculatedOnSave')} detail={t('editor.beforeDeduct')} icon={<RefreshCw size={18}/>}/>}
+ <div className="stack-cards">{resource==='timesheets'&&<Kpi label={t('editor.estimatedGross')} value={row?formatCad(Number(row.amountCents)):(()=>{if(values.payMode!=='HOURLY'||worker||values.hours===''||values.rate==='')return t('editor.calculatedOnSave');const h=parseLocaleNumber(values.hours,locale);const r=parseLocaleNumber(values.rate,locale);if(h===null||r===null||h<=0||r<0)return t('editor.calculatedOnSave');try{return formatCad(calculateCents(h,r));}catch{return t('editor.calculatedOnSave');}})()} detail={t('editor.beforeDeduct')} icon={<RefreshCw size={18}/>}/>}
  {resource==='daily-logs'&&row&&<Card title={t('daily.labour')} className="workflow"><div className="field-actions" style={{marginBottom:8}}>{editable&&<Button size="sm" variant="outline" disabled={saving} onClick={()=>void refreshLabour()}>{t('daily.refreshLabour')}</Button>}{row.id&&<Button size="sm" variant="outline" asChild><a href={'/api/records/daily-logs/'+row.id+'/pdf?locale='+encodeURIComponent(locale)}><Download size={16}/> {t('daily.pdf')}</a></Button>}</div>{labour.length?labour.map((e,i)=><p key={i} className="muted">{e.workerName} · {e.trade} · {e.payMode==='HOURLY'?t('common.hours',{n:formatNumber(e.hours,{maximumFractionDigits:2})}):t('common.units',{n:formatNumber(e.quantity,{maximumFractionDigits:2})})} · {statusLabel(e.status,locale)}</p>):<p className="muted">{t('editor.noLabour')}</p>}</Card>}
  {resource==='daily-logs'&&photos.length>0&&<Card title={t('daily.photos')} className="workflow">{photos.map(p=><p key={p.documentId} className="muted">{p.fileName||'photo'}{p.caption?': '+p.caption:''}</p>)}</Card>}
  {resource==='change-orders'&&row&&<Card title={t('co.lines')} className="workflow"><div className="field-actions" style={{marginBottom:8}}>{row.id&&<Button size="sm" variant="outline" asChild><a href={'/api/records/change-orders/'+row.id+'/pdf?locale='+encodeURIComponent(locale)}><Download size={16}/> {t('co.pdf')}</a></Button>}</div>
@@ -521,7 +531,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  {canReopen&&<Button variant="outline" disabled={saving} onClick={()=>setReopenOpen(true)}>{t('daily.reopen')}</Button>}
  {otherTransitions.length>0&&<div className="other-transitions">{otherTransitions.map(status=>{
   const needsQty=['PART_RECEIVED','RECEIVED'].includes(status);
-  return <div key={status} className="other-transition-row">{needsQty&&<label>{t('editor.receivedQty')}<input type="number" inputMode="decimal" min={0} max={Number(row.quantity)} step=".01" value={received} onChange={e=>setReceived(e.target.value)}/></label>}
+  return <div key={status} className="other-transition-row">{needsQty&&<label>{t('editor.receivedQty')}<input type="text" inputMode="decimal" value={received} onChange={e=>setReceived(e.target.value)} aria-required="true"/></label>}
   <Button variant="outline" disabled={saving||(needsQty&&!received)} onClick={()=>void applyStatus(status)}>{status==='ORDERED'?t('action.markOrdered'):status==='SUBMITTED'?t('action.submit'):statusLabel(status,locale)}</Button></div>;
  })}</div>}
  {resource==='cost-codes'&&actor.role!=='WORKER'&&<div className="decision-actions" style={{marginTop:12}}>

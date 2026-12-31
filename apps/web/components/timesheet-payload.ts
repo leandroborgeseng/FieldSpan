@@ -9,6 +9,8 @@ export type TimesheetPayloadErrors={
   quantityRequired:string;
   rateIdRequired:string;
   invalidNumber?:string;
+  hoursPositive?:string;
+  quantityPositive?:string;
 };
 
 const enErrors:TimesheetPayloadErrors={
@@ -20,6 +22,8 @@ const enErrors:TimesheetPayloadErrors={
   quantityRequired:'Piecework quantity is required.',
   rateIdRequired:'Trade / rate code is required.',
   invalidNumber:'Enter a valid number.',
+  hoursPositive:'Hours must be greater than zero.',
+  quantityPositive:'Quantity must be greater than zero.',
 };
 
 /** Timesheet create/update payload with mode-neutral fields the API always requires. */
@@ -53,8 +57,12 @@ export function buildTimesheetCreatePayload(
   if(data.projectId==null)throw new Error(errors.projectRequired);
   if(data.workerId==null)throw new Error(errors.workerRequired);
   if(data.workDate==null)throw new Error(errors.workDateRequired);
-  if(payMode==='HOURLY'&&Number(data.hours)<=0)throw new Error(errors.hoursRequired);
-  if(payMode==='PIECEWORK'&&Number(data.quantity)<=0)throw new Error(errors.quantityRequired);
+  if(payMode==='HOURLY'&&Number(data.hours)<=0){
+    throw new Error(errors.hoursPositive||errors.hoursRequired);
+  }
+  if(payMode==='PIECEWORK'&&Number(data.quantity)<=0){
+    throw new Error(errors.quantityPositive||errors.quantityRequired);
+  }
   if(payMode==='PIECEWORK'&&!data.rateId)throw new Error(errors.rateIdRequired);
   return data;
 }

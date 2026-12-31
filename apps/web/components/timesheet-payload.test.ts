@@ -80,3 +80,19 @@ test('invalid hours throw translated-style error message',()=>{
     invalidNumber:'Informe um número válido.',
   }),/número válido/);
 });
+
+test('negative hours (-5) throw hoursPositive message without crashing',()=>{
+  assert.throws(()=>buildTimesheetCreatePayload({
+    projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'-5',rate:38,
+  },false,'pt-BR',{
+    projectRequired:'Projeto é obrigatório.',
+    workerRequired:'Trabalhador é obrigatório.',
+    workDateRequired:'Data do trabalho é obrigatória.',
+    hoursRequired:'Horas trabalhadas são obrigatórias.',
+    rateRequired:'Taxa horária é obrigatória.',
+    quantityRequired:'Quantidade de empreitada é obrigatória.',
+    rateIdRequired:'Código de ofício / taxa é obrigatório.',
+    invalidNumber:'Informe um número válido.',
+    hoursPositive:'As horas devem ser maiores que zero.',
+  }),/maiores que zero/);
+});

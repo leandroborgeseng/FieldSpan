@@ -21,6 +21,7 @@ const IDENTICAL_VALUE_ALLOWLIST=new Set([
   'Holdback','GST/HST','WSIB','CAD','FieldSpan','Open-Meteo','Material','Manual','material',
   'English','Português (Brasil)','Español','Français (Canada)',
   'Status','Offline','Online','Normal','{n} h','PDF','JPEG','PNG','WebP',
+  'Imperial',
 ]);
 
 test('normalizeLocale maps legacy fr and aliases',()=>{

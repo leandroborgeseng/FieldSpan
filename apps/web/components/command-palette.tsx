@@ -13,7 +13,8 @@ export function CommandPalette({actor,open,onOpenChange,onShowShortcuts}:{actor:
   const [active,setActive]=useState(0);
   const inputRef=useRef<HTMLInputElement>(null);
   const actions=useMemo(()=>defaultPaletteActions(actor.role),[actor.role]);
-  const filtered=useMemo(()=>filterPaletteActions(actions,query),[actions,query]);
+  const localize=(a:PaletteAction)=>({label:t(a.labelKey),group:t(a.groupKey)});
+  const filtered=useMemo(()=>filterPaletteActions(actions,query,localize),[actions,query,t]);
 
   useEffect(()=>{
     if(!open){setQuery('');setActive(0);return;}
@@ -41,9 +42,9 @@ export function CommandPalette({actor,open,onOpenChange,onShowShortcuts}:{actor:
           if(e.key==='Enter'&&filtered[active]){e.preventDefault();run(filtered[active]);}
         }}/></div>
       <div className="cmdk-list" role="listbox" aria-label={t('palette.results')}>
-        {filtered.length===0?<p className="muted cmdk-empty">{t('palette.empty')}</p>:filtered.map((a,i)=><button key={a.id} type="button" role="option" aria-selected={i===active} className={'cmdk-item'+(i===active?' active':'')} onMouseEnter={()=>setActive(i)} onClick={()=>run(a)}>
-          <span><small>{a.group}</small><strong>{a.label}</strong></span><CornerDownLeft size={14}/>
-        </button>)}
+        {filtered.length===0?<p className="muted cmdk-empty">{t('palette.empty')}</p>:filtered.map((a,i)=>{const loc=localize(a);return <button key={a.id} type="button" role="option" aria-selected={i===active} className={'cmdk-item'+(i===active?' active':'')} onMouseEnter={()=>setActive(i)} onClick={()=>run(a)}>
+          <span><small>{loc.group}</small><strong>{loc.label}</strong></span><CornerDownLeft size={14}/>
+        </button>;})}
       </div>
       <div className="cmdk-foot"><kbd>Esc</kbd> {t('palette.close')} · <kbd>⌘K</kbd> {t('palette.toggle')}</div>
     </div>
