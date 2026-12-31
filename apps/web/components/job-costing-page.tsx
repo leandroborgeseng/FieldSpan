@@ -33,7 +33,7 @@ function AlertPill({alert,t}:{alert:JobCostAlert;t:(k:string)=>string}){
 }
 
 export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}){
-  const {t}=useI18n();
+  const {t,locale}=useI18n();
   const [projects,setProjects]=useState<Row[]>([]);
   const [selected,setSelected]=useState(projectId||'');
   const [panel,setPanel]=useState<Panel|null>(null);
@@ -64,7 +64,7 @@ export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}
   return <><PageHeader title={t('jc.title')} description={t('jc.description')}
     action={<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
       <Button variant="outline" asChild><Link href="/cost-codes">{t('jc.codes')}</Link></Button>
-      {selected&&<Button variant="outline" asChild><a href={'/api/records/projects/'+selected+'/job-costing.csv'}><FileDown size={18}/>{t('jc.export')}</a></Button>}
+      {selected&&<Button variant="outline" asChild><a href={'/api/records/projects/'+selected+'/job-costing.csv?locale='+encodeURIComponent(locale)}><FileDown size={18}/>{t('jc.export')}</a></Button>}
       <Button variant="outline" onClick={()=>setSelected(s=>s)}><RefreshCw size={17}/>{t('refresh')}</Button>
     </div>}/>
   <div className="period-bar"><label>{t('nav.projects')}<select value={selected} onChange={e=>setSelected(e.target.value)} aria-label={t('nav.projects')}>

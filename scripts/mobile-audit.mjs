@@ -25,6 +25,14 @@ for(const vp of viewports){
     await page.click('button[type=submit]');
     await page.waitForSelector('.app-shell',{timeout:20000});
   }
+  if(process.env.FS_LOCALE){
+    await page.evaluate(async loc=>{
+      localStorage.setItem('fs-locale',loc);
+      try{await fetch('/api/auth/locale',{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale:loc})});}catch{}
+    },process.env.FS_LOCALE);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForTimeout(400);
+  }
   for(const route of routes){
     await page.goto(base+route,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(700);

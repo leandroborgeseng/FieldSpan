@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fieldspan/domain": "workspace:*",
+    "@fieldspan/i18n": "workspace:*",
     "@radix-ui/react-slot": "^1.2.3",
     "browser-image-compression": "^2.0.2",
     "class-variance-authority": "^0.7.1",

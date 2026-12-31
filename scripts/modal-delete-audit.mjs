@@ -122,7 +122,7 @@ for(const engine of engines){
     report.checks.push({engine:engine.name,vp:vp.w,check:'form-footer-hidden',ok:ff.ok,detail:ff});
     if(!ff.ok)report.ok=false;
 
-    const openDelete=page.getByRole('button',{name:/Delete|Supprimer/i}).filter({hasNotText:/cost code|code de coût/i}).first();
+    const openDelete=page.getByRole('button',{name:/Delete|Supprimer|Excluir|Eliminar/i}).filter({hasNotText:/cost code|code de coût|centro de custo|código de costo/i}).first();
     await openDelete.scrollIntoViewIfNeeded();
     await openDelete.click({timeout:15000});
     await page.waitForSelector('.modal-card[role=dialog] .modal-footer',{timeout:10000});
@@ -149,7 +149,7 @@ for(const engine of engines){
     await openDelete.scrollIntoViewIfNeeded();
     await openDelete.click({timeout:15000});
     await page.waitForSelector('.modal-card[role=dialog] .modal-footer',{timeout:10000});
-    await page.locator('.modal-footer').getByRole('button',{name:/Delete|Supprimer/i}).click();
+    await page.locator('.modal-footer').getByRole('button',{name:/Delete|Supprimer|Excluir|Eliminar/i}).click();
     await page.waitForTimeout(900);
     const gone=await page.evaluate(async(id)=>{
       const r=await fetch('/api/records/cost-codes/'+id);
@@ -170,7 +170,7 @@ for(const engine of engines){
     await page.goto(base+'/cost-codes/'+ids.keepId,{waitUntil:'domcontentloaded'});
     await page.waitForSelector('.app-shell',{timeout:30000});
     await page.waitForTimeout(700);
-    const openKeep=page.getByRole('button',{name:/Delete|Supprimer/i}).filter({hasNotText:/cost code|code de coût/i}).first();
+    const openKeep=page.getByRole('button',{name:/Delete|Supprimer|Excluir|Eliminar/i}).filter({hasNotText:/cost code|code de coût|centro de custo|código de costo/i}).first();
     await openKeep.scrollIntoViewIfNeeded();
     await openKeep.click({timeout:15000});
     await page.waitForSelector('.modal-card[role=dialog] .modal-footer',{timeout:10000});

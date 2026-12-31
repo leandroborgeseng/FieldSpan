@@ -164,5 +164,7 @@ export function mayTransition(key:ResourceKey,from:string,to:string,role:Role):b
  }
  return true;
 }
-export const cad=(cents:number)=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD',currencyDisplay:'narrowSymbol'}).format(cents/100);
-export const displayDate=(value:string)=>new Date(value.length===10?value+'T12:00:00Z':value).toLocaleDateString('en-CA',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+/** @deprecated Prefer formatCad from @fieldspan/i18n with an active locale. Kept for call sites that have not yet threaded locale. */
+export const cad=(cents:number,locale='en-CA')=>new Intl.NumberFormat(locale,{style:'currency',currency:'CAD',currencyDisplay:'narrowSymbol'}).format(cents/100);
+/** @deprecated Prefer formatDate from @fieldspan/i18n with an active locale. */
+export const displayDate=(value:string,locale='en-CA')=>new Date(value.length===10?value+'T12:00:00Z':value).toLocaleDateString(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});

@@ -30,17 +30,18 @@ function longDate(value:string){
 }
 
 export function MobileCardList({resource,rows,options,syncMap}:{resource:ResourceKey;rows:Row[];options:Options;syncMap?:Record<string,string>}){
+  const {t,locale,formatCad,formatDate}=useI18n();
   return <ul className="mobile-card-list">{rows.map(r=>{
     const href='/'+resource+'/'+r.id;
     const sync=syncMap?.[r.id];
     let title='';let line2='';let line3='';
     if(resource==='timesheets'){
       title=longDate(String(r.workDate))+' · '+refLabel(options,'projectId',r.projectId);
-      line2=refLabel(options,'workerId',r.workerId)+' · '+(r.payMode==='HOURLY'?'Hourly':'Piecework');
-      line3=(r.payMode==='HOURLY'?Number(r.hours)+' h':Number(r.quantity)+' units')+(r.amountCents!=null?' · '+cad(Number(r.amountCents)):'');
+      line2=refLabel(options,'workerId',r.workerId)+' · '+statusLabel(String(r.payMode),locale);
+      line3=(r.payMode==='HOURLY'?t('common.hours',{n:Number(r.hours)}):t('common.units',{n:Number(r.quantity)}))+(r.amountCents!=null?' · '+formatCad(Number(r.amountCents)):'');
     }else if(resource==='tasks'||resource==='work-orders'){
       title=String(r.name);line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
-      line3=r.dueDate?('Due '+longDate(String(r.dueDate))):'';
+      line3=r.dueDate?t('mobile.due',{date:formatDate(String(r.dueDate))}):'';
       if(r.targetQty!=null)line3+=(line3?' · ':'')+Number(r.completedQty||0)+'/'+Number(r.targetQty);
     }else if(resource==='materials'){
       title=String(r.name);line2=String(r.code)+' · '+String(r.unit);line3=cad(Math.round(Number(r.unitCost)*100));
@@ -49,11 +50,11 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
       line3=Number(r.receivedQty)+'/'+Number(r.quantity)+' · '+cad(Number(r.amountCents));
     }else if(resource==='safety'){
       title=longDate(String(r.workDate))+' · '+String(r.activity);line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
-      line3=refLabel(options,'workerId',r.workerId)+(r.inspection?' · Inspections ok':'')+(r.acknowledged?' · Signed':'');
+      line3=refLabel(options,'workerId',r.workerId)+(r.inspection?' · '+t('mobile.inspectionsOk'):'')+(r.acknowledged?' · '+t('mobile.signed'):'');
     }else if(resource==='daily-logs'){
       title=longDate(String(r.workDate));line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
       const author=r.authorName?String(r.authorName):(r.createdBy?String(r.createdBy):'');
-      line3=(author?author+' · ':'')+(r.weatherSummary?String(r.weatherSummary):String(r.weatherSource||'Weather'))+(Array.isArray(r.labourSnapshot)?' · '+r.labourSnapshot.length+' labour':'');
+      line3=(author?author+' · ':'')+(r.weatherSummary?String(r.weatherSummary):statusLabel(String(r.weatherSource||'WEATHER'),locale))+(Array.isArray(r.labourSnapshot)?' · '+t('mobile.labour',{n:r.labourSnapshot.length}):'');
     }else if(resource==='change-orders'){
       const num=typeof r.coNumber==='number'?'CO-'+String(r.coNumber).padStart(3,'0'):'CO';
       title=num+' · '+String(r.title||'');line2=refLabel(options,'projectId',r.projectId);

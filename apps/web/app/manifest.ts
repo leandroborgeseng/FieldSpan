@@ -1,11 +1,14 @@
 import type {MetadataRoute} from 'next';
+import {translate} from '@fieldspan/i18n';
 
+/** Default (en) manifest — robust for install prompts; UI language is per-user. */
 export default function manifest():MetadataRoute.Manifest{
+  const t=(k:string)=>translate('en',k);
   return {
     id:'/',
-    name:'FieldSpan — Construction operations',
+    name:t('manifest.name'),
     short_name:'FieldSpan',
-    description:'Connected construction operations for specialty trade contractors.',
+    description:t('manifest.description'),
     start_url:'/?source=pwa',
     scope:'/',
     display:'standalone',
@@ -22,8 +25,8 @@ export default function manifest():MetadataRoute.Manifest{
       {src:'/icons/maskable-512.png',sizes:'512x512',type:'image/png',purpose:'maskable'},
     ],
     shortcuts:[
-      {name:'Log time',url:'/timesheets/new',icons:[{src:'/icons/icon-192.png',sizes:'192x192'}]},
-      {name:'Daily JHA',url:'/safety/new',icons:[{src:'/icons/icon-192.png',sizes:'192x192'}]},
+      {name:t('manifest.shortcut.time'),url:'/timesheets/new',icons:[{src:'/icons/icon-192.png',sizes:'192x192'}]},
+      {name:t('manifest.shortcut.jha'),url:'/safety/new',icons:[{src:'/icons/icon-192.png',sizes:'192x192'}]},
     ],
   };
 }

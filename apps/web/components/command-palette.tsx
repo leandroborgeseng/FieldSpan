@@ -33,7 +33,7 @@ export function CommandPalette({actor,open,onOpenChange,onShowShortcuts}:{actor:
   if(!open)return null;
   return <div className="cmdk-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onOpenChange(false);}}>
     <div className="cmdk" role="dialog" aria-modal="true" aria-label={t('palette.title')}>
-      <div className="cmdk-input"><Search size={18}/><input ref={inputRef} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.placeholder')}
+      <div className="cmdk-input"><Search size={18}/><label className="sr-only" htmlFor="cmdk-search">{t('palette.searchLabel')}</label><input id="cmdk-search" ref={inputRef} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.searchLabel')} name="command-search"
         onKeyDown={e=>{
           if(e.key==='Escape'){e.preventDefault();onOpenChange(false);}
           if(e.key==='ArrowDown'){e.preventDefault();setActive(i=>Math.min(filtered.length-1,i+1));}

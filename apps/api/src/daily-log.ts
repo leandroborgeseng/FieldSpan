@@ -51,6 +51,11 @@ export type DailyLogPdfInput={
   supervisorSignature?:string|null;
   closedAt?:string|null;
   authorName?:string|null;
+  labels?:{
+    title:string;date:string;status:string;author:string;weather:string;labour:string;labourNone:string;
+    labourNotes:string;activities:string;equipment:string;materials:string;occurrences:string;impact:string;
+    visitors:string;photos:string;photosNone:string;signature:string;closedAt:string;
+  };
 };
 
 export function labourFromTimesheets(rows:{id:string;workerId:string;hours:unknown;quantity:unknown;payMode:string;status:string;worker?:{name:string;trade:string}|null}[]):LabourEntry[]{
@@ -151,37 +156,44 @@ export function buildDailyLogPdf(input:DailyLogPdfInput):Promise<Buffer>{
       doc.on('data',(c:Buffer)=>chunks.push(c));
       doc.on('error',reject);
       doc.on('end',()=>resolve(Buffer.concat(chunks)));
+      const L=input.labels??{
+        title:'FieldSpan — Daily log',date:'Date',status:'Status',author:'Author',weather:'Weather',
+        labour:'Labour on site',labourNone:'  (none from submitted/approved timesheets)',labourNotes:'Labour notes',
+        activities:'Activities',equipment:'Equipment received',materials:'Materials received',
+        occurrences:'Occurrences / delays',impact:'impact',visitors:'Visitors / inspections',
+        photos:'Photos',photosNone:'  (none)',signature:'Supervisor signature',closedAt:'Closed at',
+      };
       doc.registerFont('Body',font);
-      doc.font('Body').fontSize(14).text('FieldSpan — Daily log');
+      doc.font('Body').fontSize(14).text(L.title);
       doc.moveDown(0.4);
       doc.fontSize(11);
       const line=(s:string)=>doc.text(s,{width:516});
       line(input.projectName+' ('+input.projectCode+')');
-      line('Date: '+input.workDate+(input.locationName?' · '+input.locationName:''));
-      line('Status: '+input.status+(input.authorName?' · Author: '+input.authorName:''));
+      line(L.date+': '+input.workDate+(input.locationName?' · '+input.locationName:''));
+      line(L.status+': '+input.status+(input.authorName?' · '+L.author+': '+input.authorName:''));
       doc.moveDown(0.3);
-      line('Weather ('+input.weatherSource+'): '+(input.weatherSummary||'—')+(input.weatherTempC!=null?' · '+input.weatherTempC+' °C':''));
+      line(L.weather+' ('+input.weatherSource+'): '+(input.weatherSummary||'—')+(input.weatherTempC!=null?' · '+input.weatherTempC+' °C':''));
       if(input.weatherNotes)line(input.weatherNotes);
       doc.moveDown(0.3);
-      line('Labour on site');
-      if(!input.labour.length)line('  (none from submitted/approved timesheets)');
+      line(L.labour);
+      if(!input.labour.length)line(L.labourNone);
       for(const e of input.labour){
         line('  - '+e.workerName+' · '+e.trade+' · '+(e.payMode==='HOURLY'?e.hours+' h':e.quantity+' units')+' · '+e.status);
       }
-      if(input.labourNotes)line('Labour notes: '+input.labourNotes);
+      if(input.labourNotes)line(L.labourNotes+': '+input.labourNotes);
       doc.moveDown(0.3);
-      line('Activities: '+(input.activities||'—'));
-      line('Equipment received: '+(input.equipmentReceived||'—'));
-      line('Materials received: '+(input.materialsReceived||'—'));
-      line('Occurrences / delays: '+(input.occurrences||'—')+(input.occurrenceCategory?' ['+input.occurrenceCategory+']':'')+(input.occurrenceImpact?' impact '+input.occurrenceImpact:''));
-      line('Visitors / inspections: '+(input.visitors||'—'));
+      line(L.activities+': '+(input.activities||'—'));
+      line(L.equipment+': '+(input.equipmentReceived||'—'));
+      line(L.materials+': '+(input.materialsReceived||'—'));
+      line(L.occurrences+': '+(input.occurrences||'—')+(input.occurrenceCategory?' ['+input.occurrenceCategory+']':'')+(input.occurrenceImpact?' '+L.impact+' '+input.occurrenceImpact:''));
+      line(L.visitors+': '+(input.visitors||'—'));
       doc.moveDown(0.3);
-      line('Photos');
-      if(!input.photos?.length)line('  (none)');
+      line(L.photos);
+      if(!input.photos?.length)line(L.photosNone);
       else for(const p of input.photos)line('  - '+(p.fileName||'photo')+(p.caption?': '+p.caption:''));
       doc.moveDown(0.3);
-      line('Supervisor signature: '+(input.supervisorSignature||'—'));
-      if(input.closedAt)line('Closed at: '+input.closedAt);
+      line(L.signature+': '+(input.supervisorSignature||'—'));
+      if(input.closedAt)line(L.closedAt+': '+input.closedAt);
       doc.end();
     }catch(e){reject(e);}
   });

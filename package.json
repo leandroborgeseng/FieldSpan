@@ -7,11 +7,11 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build:domain": "pnpm --filter @fieldspan/domain build",
+    "build:domain": "pnpm --filter @fieldspan/domain build && pnpm --filter @fieldspan/i18n build",
     "dev": "pnpm build:domain && pnpm --parallel --filter @fieldspan/api --filter @fieldspan/web dev",
     "build": "pnpm build:domain && pnpm --filter @fieldspan/api build && pnpm --filter @fieldspan/web build",
     "typecheck": "pnpm build:domain && pnpm --filter @fieldspan/api typecheck && pnpm --filter @fieldspan/web typecheck",
-    "test": "pnpm build:domain && pnpm --filter @fieldspan/domain test && pnpm --filter @fieldspan/api test && pnpm --filter @fieldspan/web test",
+    "test": "pnpm build:domain && pnpm --filter @fieldspan/domain test && pnpm --filter @fieldspan/i18n test && pnpm --filter @fieldspan/i18n exec node ./scripts/check-message-keys.mjs && pnpm --filter @fieldspan/api test && pnpm --filter @fieldspan/web test && node scripts/check-i18n-literals.mjs",
     "db:generate": "pnpm --filter @fieldspan/api db:generate",
     "db:migrate": "pnpm --filter @fieldspan/api db:migrate",
     "db:deploy": "pnpm --filter @fieldspan/api db:deploy",

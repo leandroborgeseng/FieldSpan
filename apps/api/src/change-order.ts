@@ -34,6 +34,10 @@ export type ChangeOrderPdfInput={
   priceTotalCents:number;
   authorName?:string|null;
   decisionNote?:string|null;
+  labels?:{
+    title:string;titleLabel:string;status:string;author:string;schedule:string;days:string;
+    description:string;lines:string;cost:string;price:string;costTotal:string;priceTotal:string;decision:string;
+  };
 };
 
 export function formatCoNumber(n:number|null|undefined,id?:string){
@@ -146,25 +150,30 @@ export function buildChangeOrderPdf(input:ChangeOrderPdfInput):Promise<Buffer>{
       doc.on('data',(c:Buffer)=>chunks.push(c));
       doc.on('error',reject);
       doc.on('end',()=>resolve(Buffer.concat(chunks)));
+      const L=input.labels??{
+        title:'FieldSpan — Change order '+formatCoNumber(input.number),titleLabel:'Title',status:'Status',author:'Author',
+        schedule:'Schedule impact',days:'{n} day(s)'.replace('{n}',String(input.scheduleImpactDays)),
+        description:'Description',lines:'Line items',cost:'cost',price:'price',costTotal:'Cost total',priceTotal:'Price total',decision:'Decision note',
+      };
       doc.registerFont('Body',font);
-      doc.font('Body').fontSize(14).text('FieldSpan — Change order '+formatCoNumber(input.number));
+      doc.font('Body').fontSize(14).text(L.title);
       doc.moveDown(0.4);
       doc.fontSize(11);
       const line=(s:string)=>doc.text(s,{width:516});
       line(input.projectName+' ('+input.projectCode+')');
-      line('Title: '+input.title);
-      line('Status: '+input.status+(input.authorName?' · Author: '+input.authorName:''));
-      line('Schedule impact: '+input.scheduleImpactDays+' day(s)');
-      if(input.description){doc.moveDown(0.2);line('Description: '+input.description);}
+      line(L.titleLabel+': '+input.title);
+      line(L.status+': '+input.status+(input.authorName?' · '+L.author+': '+input.authorName:''));
+      line(L.schedule+': '+(L.days.includes('__N__')?L.days.replace('__N__',String(input.scheduleImpactDays)):L.days.includes('{n}')?L.days.replace('{n}',String(input.scheduleImpactDays)):input.scheduleImpactDays+' day(s)'));
+      if(input.description){doc.moveDown(0.2);line(L.description+': '+input.description);}
       doc.moveDown(0.3);
-      line('Line items');
+      line(L.lines);
       for(const l of input.lines){
-        line('  - '+l.description+' · '+l.quantity+' '+l.unit+' · cost $'+l.unitCost.toFixed(2)+' · price $'+l.unitPrice.toFixed(2)+' · '+(l.priceCents/100).toFixed(2)+' CAD');
+        line('  - '+l.description+' · '+l.quantity+' '+l.unit+' · '+L.cost+' $'+l.unitCost.toFixed(2)+' · '+L.price+' $'+l.unitPrice.toFixed(2)+' · '+(l.priceCents/100).toFixed(2)+' CAD');
       }
       doc.moveDown(0.3);
-      line('Cost total: '+(input.costTotalCents/100).toFixed(2)+' CAD');
-      line('Price total: '+(input.priceTotalCents/100).toFixed(2)+' CAD');
-      if(input.decisionNote)line('Decision note: '+input.decisionNote);
+      line(L.costTotal+': '+(input.costTotalCents/100).toFixed(2)+' CAD');
+      line(L.priceTotal+': '+(input.priceTotalCents/100).toFixed(2)+' CAD');
+      if(input.decisionNote)line(L.decision+': '+input.decisionNote);
       doc.end();
     }catch(e){reject(e);}
   });

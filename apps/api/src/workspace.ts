@@ -5,7 +5,8 @@ import {dollarsToCents,provinces} from '@fieldspan/domain';
 import {Db} from './db';
 import {alertFor,committedPoCents,receivedPoCents,type JobCostAlert} from './job-costing';
 import {hashPassword,requireAdmin,requireManager,SessionGuard,type AuthedRequest} from './security';
-const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true} as const;
+import {actorLocale,payrollCsvHeaders} from './locale';
+const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true,locale:true} as const;
 const date=(v:Date)=>v.toISOString().slice(0,10);
 const sum=(rows:{amountCents:unknown}[])=>rows.reduce((total,row)=>total+Number(row.amountCents),0);
 function csv(value:unknown){let s=String(value??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
@@ -196,10 +197,11 @@ export class WorkspaceController{
   return {from,to,labourCents:sum(labour),materialCents:sum(material),committedCents:sum(orders),labour,material,orders};
  }
  @Get('payroll.csv')
- async exportPayroll(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string,@Res()res:Response){
+ async exportPayroll(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string,@Query('locale')locale:string|undefined,@Res()res:Response){
   const data=await this.finance(r,from,to);
   await this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'EXPORT',resource:'payroll',recordId:from+'_'+to}});
-  const lines=[['Date','Worker','Project','Pay mode','Hours','Piece quantity','CAD rate','Gross CAD (before deductions)'],...data.labour.map(x=>[x.workDate,x.worker.name,x.project.name,x.payMode,x.hours,x.quantity,x.rate,(Number(x.amountCents)/100).toFixed(2)])];
+  const header=payrollCsvHeaders(actorLocale(r.actor,locale));
+  const lines=[header,...data.labour.map(x=>[x.workDate,x.worker.name,x.project.name,x.payMode,x.hours,x.quantity,x.rate,(Number(x.amountCents)/100).toFixed(2)])];
   res.setHeader('Content-Type','text/csv; charset=utf-8');res.attachment('fieldspan-approved-labour.csv');res.send('\uFEFF'+lines.map(l=>l.map(csv).join(',')).join('\r\n'));
  }
 }

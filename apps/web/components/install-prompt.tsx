@@ -51,11 +51,11 @@ export function InstallPrompt(){
   }
 
   return <aside className="install-prompt" role="dialog" aria-label={t('install.title')}>
-    <button className="install-close" aria-label="Dismiss" onClick={later}><X size={18}/></button>
+    <button className="install-close" aria-label={t('install.dismiss')} onClick={later}><X size={18}/></button>
     <strong>{t('install.title')}</strong>
     <p>{showIos&&!deferred?t('install.ios'):t('install.body')}</p>
     <div className="install-actions">
-      {deferred?<Button onClick={install}><Download size={16}/>{t('install.action')}</Button>:showIos?<span className="ios-hint"><Share size={16}/> Share → Add to Home Screen</span>:null}
+      {deferred?<Button onClick={install}><Download size={16}/>{t('install.action')}</Button>:showIos?<span className="ios-hint"><Share size={16}/> {t('install.shareAdd')}</span>:null}
       <Button variant="ghost" onClick={later}>{t('install.later')}</Button>
     </div>
   </aside>;
