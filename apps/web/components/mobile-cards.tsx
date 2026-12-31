@@ -31,7 +31,7 @@ function longDate(value:string,locale:string='en'){
 }
 
 export function MobileCardList({resource,rows,options,syncMap}:{resource:ResourceKey;rows:Row[];options:Options;syncMap?:Record<string,string>}){
-  const {t,locale,formatCad,formatDate}=useI18n();
+  const {t,locale,formatCad,formatDate,formatNumber}=useI18n();
   return <ul className="mobile-card-list">{rows.map(r=>{
     const href='/'+resource+'/'+r.id;
     const sync=syncMap?.[r.id];
@@ -39,7 +39,9 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
     if(resource==='timesheets'){
       title=longDate(String(r.workDate),locale)+' · '+refLabel(options,'projectId',r.projectId);
       line2=refLabel(options,'workerId',r.workerId)+' · '+statusLabel(String(r.payMode),locale);
-      line3=(r.payMode==='HOURLY'?t('common.hours',{n:Number(r.hours)}):t('common.units',{n:Number(r.quantity)}))+(r.amountCents!=null?' · '+formatCad(Number(r.amountCents)):'');
+      const hoursLabel=t('common.hours',{n:formatNumber(Number(r.hours),{maximumFractionDigits:2})});
+      const unitsLabel=t('common.units',{n:formatNumber(Number(r.quantity),{maximumFractionDigits:2})});
+      line3=(r.payMode==='HOURLY'?hoursLabel:unitsLabel)+(r.amountCents!=null?' · '+formatCad(Number(r.amountCents)):'');
     }else if(resource==='tasks'||resource==='work-orders'){
       title=String(r.name);line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
       line3=r.dueDate?t('mobile.due',{date:formatDate(String(r.dueDate))}):'';

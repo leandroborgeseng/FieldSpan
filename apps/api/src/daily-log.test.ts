@@ -69,6 +69,31 @@ test('PDF generation produces a valid PDF header and key sections',async()=>{
   assert.ok(text.includes('ZZTESTE Supervisor'));
 });
 
+test('PDF translates NONE occurrence codes (no raw [NONE] impacto NONE)',async()=>{
+  const pdf=await buildDailyLogPdf({
+    id:'zzteste-none',
+    workDate:'2026-12-31',
+    projectName:'Torre',
+    projectCode:'ZZ-N',
+    status:'DRAFT',
+    weatherSource:'NONE',
+    labour:[],
+    occurrenceCategory:'NONE',
+    occurrenceImpact:'NONE',
+    labels:{
+      title:'FieldSpan — Diário de obra',date:'Data',status:'Status',author:'Autor',weather:'Clima',
+      labour:'Mão de obra',labourNone:'(nenhuma)',labourNotes:'Notas',activities:'Atividades',
+      equipment:'Equipamento',materials:'Materiais',occurrences:'Ocorrências',impact:'impacto',
+      visitors:'Visitantes',photos:'Fotos',photosNone:'(nenhuma)',signature:'Assinatura',closedAt:'Encerrado',
+      none:'Nenhum',
+    },
+  });
+  const text=extractPdfText(pdf);
+  assert.equal(text.includes('[NONE]'),false,text);
+  assert.equal(text.includes('impacto NONE'),false,text);
+  assert.ok(text.includes('Nenhum'),text);
+});
+
 test('PDF preserves Portuguese/French accents with embedded DejaVu',async()=>{
   assert.ok(dailyLogFontPath().endsWith('DejaVuSans.ttf'));
   const sample='ç ã é ô João instalação';

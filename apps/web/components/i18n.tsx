@@ -115,6 +115,9 @@ export function statusLabel(status:string,locale:Locale){
   const key='status.'+status;
   const translated=translate(locale,key);
   if(translated!==key)return translated;
+  const roleKey='role.'+status;
+  const role=translate(locale,roleKey);
+  if(role!==roleKey)return role;
   return status.replaceAll('_',' ');
 }
 

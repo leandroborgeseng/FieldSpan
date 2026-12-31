@@ -84,14 +84,32 @@ test('variable interpolation',()=>{
   assert.equal(translate('en','batch.selected',{n:3}),'3 selected');
 });
 
-test('parseLocaleNumber accepts comma decimals in pt-BR/es and dot in en',()=>{
+test('parseLocaleNumber B6 rules for pt-BR/es/en',()=>{
+  // ASCII decimal without thousands (must NOT strip the dot in pt-BR/es)
+  assert.equal(parseLocaleNumber('1234.56','pt-BR'),1234.56);
+  assert.equal(parseLocaleNumber('1234.56','es'),1234.56);
+  assert.equal(parseLocaleNumber('7.5','pt-BR'),7.5);
+  assert.equal(parseLocaleNumber('7.5','es'),7.5);
+  assert.equal(parseLocaleNumber('1234.56','en'),1234.56);
+  assert.equal(parseLocaleNumber('7.5','en'),7.5);
+  // Localized decimals
   assert.equal(parseLocaleNumber('7,5','pt-BR'),7.5);
   assert.equal(parseLocaleNumber('7,5','es'),7.5);
-  assert.equal(parseLocaleNumber('7.5','en'),7.5);
   assert.equal(parseLocaleNumber('1.234,56','pt-BR'),1234.56);
-  assert.equal(parseLocaleNumber(''),null);
+  assert.equal(parseLocaleNumber('1.234,56','es'),1234.56);
+  assert.equal(parseLocaleNumber('1,234.56','en'),1234.56);
+  // Ambiguous / invalid → null (never silent wrong value)
+  assert.equal(parseLocaleNumber('1.234','pt-BR'),null);
+  assert.equal(parseLocaleNumber('1.234','es'),null);
   assert.equal(parseLocaleNumber('abc','pt-BR'),null);
+  assert.equal(parseLocaleNumber('7,5,5','pt-BR'),null);
+  assert.equal(parseLocaleNumber('7,5','en'),null);
+  assert.equal(parseLocaleNumber(''),null);
+  assert.equal(parseLocaleNumber('   '),null);
   assert.equal(parseLocaleNumber(Number.NaN,'en'),null);
+  // Negatives + plain numbers
+  assert.equal(parseLocaleNumber('-7,5','pt-BR'),-7.5);
+  assert.equal(parseLocaleNumber('-7.5','en'),-7.5);
   assert.equal(parseLocaleNumber(12,'pt-BR'),12);
 });
 

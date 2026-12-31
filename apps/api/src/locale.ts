@@ -32,6 +32,7 @@ export function dailyLogPdfLabels(locale:AppLocale){
     photosNone:t(locale,'pdf.dailyLog.photosNone'),
     signature:t(locale,'pdf.dailyLog.signature'),
     closedAt:t(locale,'pdf.dailyLog.closedAt'),
+    none:t(locale,'pdf.dailyLog.none'),
   };
 }
 

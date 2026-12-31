@@ -15,28 +15,76 @@ export function formatNumber(value:number,locale:AppLocale='en',options?:Intl.Nu
 }
 
 /**
- * Parse a user-entered decimal using the active locale's separators.
- * pt-BR/es: "7,5" → 7.5; en: "7.5" → 7.5. Never returns NaN (null on failure).
+ * Parse a user-entered decimal for the active locale.
+ *
+ * pt-BR / es:
+ * - With comma → comma is decimal, dots are thousands (`1.234,56` → 1234.56).
+ * - No comma, single `.` + 1–2 fractional digits (`7.5`, `1234.56`) → `.` is decimal.
+ * - Ambiguous (`1.234` with no comma, multiple dots, multiple commas) → null (reject).
+ *
+ * en:
+ * - Dot is decimal; commas are thousands (`1,234.56` → 1234.56).
+ *
+ * Never returns NaN. Empty → null. Invalid / ambiguous → null (caller shows validation).
  */
 export function parseLocaleNumber(raw:unknown,locale:AppLocale='en'):number|null{
   if(raw===null||raw===undefined)return null;
   if(typeof raw==='number')return Number.isFinite(raw)?raw:null;
-  let s=String(raw).trim();
+  let s=String(raw).trim().replace(/\s/g,'');
   if(!s)return null;
-  s=s.replace(/\s/g,'');
-  const tag=intlTag(locale);
-  const parts=new Intl.NumberFormat(tag).formatToParts(12345.6);
-  const group=parts.find(p=>p.type==='group')?.value??',';
-  const decimal=parts.find(p=>p.type==='decimal')?.value??'.';
-  if(group)s=s.split(group).join('');
-  if(decimal&&decimal!=='.')s=s.replace(decimal,'.');
-  // Tolerate the "other" separator when unambiguous (e.g. "7.5" while typing in pt-BR).
-  if(!decimal||decimal==='.'){
-    // en: already normalized
-  }else if(s.includes(',')&&!s.includes('.')){
-    s=s.replace(',','.');
+  const neg=s.startsWith('-');
+  if(neg)s=s.slice(1);
+  if(!s||s==='.'||s===',')return null;
+  if(!/^[\d.,]+$/.test(s))return null;
+
+  const commaCount=(s.match(/,/g)||[]).length;
+  const dotCount=(s.match(/\./g)||[]).length;
+  const isLatam=locale==='pt-BR'||locale==='es';
+
+  let normalized:string;
+  if(isLatam){
+    if(commaCount>1)return null;
+    if(commaCount===1){
+      // 1.234,56 or 7,5 — dots are thousands
+      const [intPart,frac]=s.split(',');
+      if((frac??'').includes('.'))return null;
+      normalized=intPart.replace(/\./g,'')+'.'+(frac??'');
+    }else{
+      // no comma
+      if(dotCount===0){
+        normalized=s;
+      }else if(dotCount===1){
+        const frac=s.split('.')[1]??'';
+        if(frac.length===1||frac.length===2){
+          // unambiguous decimal typed with ASCII dot
+          normalized=s;
+        }else{
+          // 1.234 / 1.2345 — ambiguous thousands vs decimal → reject
+          return null;
+        }
+      }else{
+        // multiple dots without comma — ambiguous
+        return null;
+      }
+    }
+  }else{
+    // en: comma = thousands, dot = decimal
+    if(dotCount>1)return null;
+    if(commaCount>0&&dotCount===0){
+      // 1,234 → thousands only, or 1,5 ambiguous for en → reject bare comma decimals
+      const parts=s.split(',');
+      if(parts.length===2&&parts[1].length>0&&parts[1].length<=2&&parts[0].length<=3){
+        // treat as invalid for en (comma is not decimal)
+        return null;
+      }
+      normalized=s.replace(/,/g,'');
+    }else{
+      normalized=s.replace(/,/g,'');
+    }
   }
-  const n=Number(s);
+
+  if(!/^\d+(\.\d+)?$/.test(normalized))return null;
+  const n=Number((neg?'-':'')+normalized);
   return Number.isFinite(n)?n:null;
 }
 

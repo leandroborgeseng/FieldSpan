@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3000",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test components/nav.test.ts components/offline/offline.test.ts components/manifest.test.ts components/timesheet-payload.test.ts components/desktop-redesign.test.ts components/table-prefs.test.ts",
+    "test": "tsx --test components/nav.test.ts components/offline/offline.test.ts components/manifest.test.ts components/timesheet-payload.test.ts components/locale-number.test.ts components/desktop-redesign.test.ts components/table-prefs.test.ts",
     "test:mobile": "tsx ../../scripts/mobile-audit.mjs"
   },
   "dependencies": {

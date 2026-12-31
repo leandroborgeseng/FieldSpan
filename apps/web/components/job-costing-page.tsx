@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import Link from 'next/link';
 import {AlertTriangle,ArrowUpRight,FileDown,RefreshCw} from 'lucide-react';
 import {cad} from '@fieldspan/domain';
-import {api,message,type Actor,type Row} from './api';
+import {api,message,ApiError,type Actor,type Row} from './api';
 import {Badge,Button,Card,Empty,ErrorBox,Kpi,Loading,PageHeader} from './ui';
 import {useI18n} from './i18n';
 
@@ -32,8 +32,14 @@ function AlertPill({alert,t}:{alert:JobCostAlert;t:(k:string)=>string}){
   return <span className="badge badge-rich green">{t('jc.ok')}</span>;
 }
 
+function rowDescription(r:Pick<JobCostRow,'code'|'description'>,t:(k:string)=>string){
+  if(r.code==='TOTAL')return t('jc.projectTotal');
+  if(r.code==='UNALLOCATED'||r.description==='Costs not linked to a cost code')return t('jc.unallocated');
+  return r.description;
+}
+
 export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}){
-  const {t,locale}=useI18n();
+  const {t,locale,translateError}=useI18n();
   const [projects,setProjects]=useState<Row[]>([]);
   const [selected,setSelected]=useState(projectId||'');
   const [panel,setPanel]=useState<Panel|null>(null);
@@ -41,12 +47,12 @@ export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}
   const [loading,setLoading]=useState(true);
 
   useEffect(()=>{
-    if(actor.role==='WORKER'){setError('Forbidden');setLoading(false);return;}
+    if(actor.role==='WORKER'){setError(translateError('FORBIDDEN','Forbidden'));setLoading(false);return;}
     api<{items:Row[]}>('/records/projects?limit=200').then(r=>{
       setProjects(r.items);
       if(!selected&&r.items[0])setSelected(String(r.items[0].id));
-    }).catch(e=>setError(message(e))).finally(()=>setLoading(false));
-  },[actor.role]);
+    }).catch(e=>setError(e instanceof ApiError?translateError(e.code,e.message,e.vars):message(e))).finally(()=>setLoading(false));
+  },[actor.role,translateError]);
 
   useEffect(()=>{
     if(!selected||actor.role==='WORKER')return;
@@ -98,7 +104,7 @@ export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}
           {!noBudget&&<><th>{t('jc.remaining')}</th><th>{t('jc.consumed')}</th><th>{t('jc.projected')}</th></>}
           <th>{t('jc.alert')}</th>
         </tr></thead><tbody>
-          <tr className="data-row"><td><strong>{panel.totals.code}</strong><small className="table-sub">{panel.totals.description}</small></td>
+          <tr className="data-row"><td><strong>{panel.totals.code}</strong><small className="table-sub">{rowDescription(panel.totals,t)}</small></td>
             {!noBudget&&<><td className="num">{cad(panel.totals.budgetedCents)}</td><td className="num">{cad(panel.totals.revisedCents)}</td></>}
             <td className="num">{cad(panel.totals.committedCents)}</td><td className="num">{cad(panel.totals.actualCents)}</td>
             {!noBudget&&<>
@@ -110,7 +116,7 @@ export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}
           {panel.rows.map(r=>{
             const rowNoBudget=r.alert==='NO_BUDGET'||noBudget;
             return <tr key={r.costCodeId??'unalloc'} className="data-row">
-            <td><Link className="record-link" href={r.costCodeId?'/cost-codes/'+r.costCodeId:'/cost-codes'}><strong>{r.code}</strong></Link><small className="table-sub">{r.description} · {r.category}</small></td>
+            <td><Link className="record-link" href={r.costCodeId?'/cost-codes/'+r.costCodeId:'/cost-codes'}><strong>{r.code}</strong></Link><small className="table-sub">{rowDescription(r,t)} · {r.category}</small></td>
             {!noBudget&&<><td className="num">{cad(r.budgetedCents)}</td><td className="num">{cad(r.revisedCents)}</td></>}
             <td className="num">{cad(r.committedCents)}</td><td className="num">{cad(r.actualCents)}</td>
             {!noBudget&&<>
@@ -127,7 +133,7 @@ export function JobCostingPage({actor,projectId}:{actor:Actor;projectId?:string}
         const rowNoBudget=r.alert==='NO_BUDGET'||noBudget;
         return <li key={r.costCodeId??r.code} className="mobile-card">
         <div className="mobile-card-row1"><strong>{r.code}</strong><AlertPill alert={rowNoBudget?'NO_BUDGET':r.alert} t={t}/></div>
-        <div className="mobile-card-row2">{r.description}</div>
+        <div className="mobile-card-row2">{rowDescription(r,t)}</div>
         <div className="mobile-card-row3"><span>{t('jc.actual')} {cad(r.actualCents)} · {t('jc.committed')} {cad(r.committedCents)}{!rowNoBudget?` · ${t('jc.revised')} ${cad(r.revisedCents)}`:''}</span></div>
       </li>;})}</ul>
     </Card>

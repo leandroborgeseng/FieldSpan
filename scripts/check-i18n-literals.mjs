@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fail on likely hard-coded English UI literals in JSX.
- * Allowlist covers brand, units, CAD codes, and known non-UI strings.
- * Skips TypeScript generics / arrow return types (…=>Promise<…>, Foo>Bar).
+ * Fail on likely hard-coded English UI literals in JSX text nodes.
+ * Detects both `<p>Save changes</p>` and `<p className="x">Save changes</p>`.
+ * Skips TypeScript arrow returns (`=>Promise<…>`) via negative lookbehind on `=`.
  */
 import {readdirSync,readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
@@ -23,18 +23,19 @@ walk(join(root,'components'));
 walk(join(root,'app'));
 
 const offenders=[];
-// Negative lookbehind avoids TS generics (`Foo>Bar`) and `=>Promise<…>`.
-const re=/(?<![=\w])>\s*([A-Z][A-Za-z][^<{]{3,80})\s*</g;
+// (?<!=) keeps `<p>Save</p>` (letter before `>`) while skipping `=>Promise`.
+const re=/(?<!=)>\s*([A-Z][A-Za-z][^<{]{2,80}?)\s*</g;
 for(const file of files){
   if(file.includes('/i18n.tsx')||file.includes('/language-select'))continue;
   const src=readFileSync(file,'utf8');
   let m;
   while((m=re.exec(src))){
     const text=m[1].trim();
-    if(allow.test(text))continue;
+    if(!text||allow.test(text))continue;
     if(/^[A-Z_]+$/.test(text))continue;
     if(text.includes('${')||text.includes('{'))continue;
     if(text.includes('://'))continue;
+    if(/\b(extends|implements|keyof|typeof|infer|Promise|Array|Record|Partial)\b/.test(text))continue;
     offenders.push({file:file.replace(process.cwd()+'/','') ,text});
   }
 }

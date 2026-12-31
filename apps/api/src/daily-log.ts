@@ -54,7 +54,7 @@ export type DailyLogPdfInput={
   labels?:{
     title:string;date:string;status:string;author:string;weather:string;labour:string;labourNone:string;
     labourNotes:string;activities:string;equipment:string;materials:string;occurrences:string;impact:string;
-    visitors:string;photos:string;photosNone:string;signature:string;closedAt:string;
+    visitors:string;photos:string;photosNone:string;signature:string;closedAt:string;none:string;
   };
 };
 
@@ -161,7 +161,12 @@ export function buildDailyLogPdf(input:DailyLogPdfInput):Promise<Buffer>{
         labour:'Labour on site',labourNone:'  (none from submitted/approved timesheets)',labourNotes:'Labour notes',
         activities:'Activities',equipment:'Equipment received',materials:'Materials received',
         occurrences:'Occurrences / delays',impact:'impact',visitors:'Visitors / inspections',
-        photos:'Photos',photosNone:'  (none)',signature:'Supervisor signature',closedAt:'Closed at',
+        photos:'Photos',photosNone:'  (none)',signature:'Supervisor signature',closedAt:'Closed at',none:'None',
+      };
+      const labelOrNone=(raw:string|null|undefined)=>{
+        if(raw==null||raw==='')return null;
+        if(raw==='NONE')return L.none;
+        return raw;
       };
       doc.registerFont('Body',font);
       doc.font('Body').fontSize(14).text(L.title);
@@ -185,7 +190,15 @@ export function buildDailyLogPdf(input:DailyLogPdfInput):Promise<Buffer>{
       line(L.activities+': '+(input.activities||'—'));
       line(L.equipment+': '+(input.equipmentReceived||'—'));
       line(L.materials+': '+(input.materialsReceived||'—'));
-      line(L.occurrences+': '+(input.occurrences||'—')+(input.occurrenceCategory?' ['+input.occurrenceCategory+']':'')+(input.occurrenceImpact?' '+L.impact+' '+input.occurrenceImpact:''));
+      {
+        const cat=labelOrNone(input.occurrenceCategory);
+        const impact=labelOrNone(input.occurrenceImpact);
+        // Omit empty/NONE-only noise; show translated "None"/"Nenhum"/"Ninguno" when category is NONE and there is no free text.
+        const occText=input.occurrences||(cat||impact?null:'—');
+        const catPart=cat?` [${cat}]`:'';
+        const impactPart=impact?` ${L.impact} ${impact}`:'';
+        line(L.occurrences+': '+(occText??'')+catPart+impactPart);
+      }
       line(L.visitors+': '+(input.visitors||'—'));
       doc.moveDown(0.3);
       line(L.photos);

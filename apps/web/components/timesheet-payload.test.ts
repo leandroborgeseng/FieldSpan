@@ -40,6 +40,32 @@ test('pt-BR comma decimal hours parse without NaN',()=>{
   assert.equal(data.rate,35.5);
 });
 
+test('pt-BR ASCII decimal hours 7.5 and 1234.56 stay correct (no silent *10)',()=>{
+  const a=buildTimesheetCreatePayload({
+    projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'7.5',rate:'35',
+  },false,'pt-BR');
+  assert.equal(a.hours,7.5);
+  const b=buildTimesheetCreatePayload({
+    projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'8',rate:'1234.56',
+  },false,'pt-BR');
+  assert.equal(b.rate,1234.56);
+});
+
+test('pt-BR ambiguous 1.234 hours are rejected',()=>{
+  assert.throws(()=>buildTimesheetCreatePayload({
+    projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'1.234',rate:10,
+  },false,'pt-BR',{
+    projectRequired:'Projeto é obrigatório.',
+    workerRequired:'Trabalhador é obrigatório.',
+    workDateRequired:'Data do trabalho é obrigatória.',
+    hoursRequired:'Horas trabalhadas são obrigatórias.',
+    rateRequired:'Taxa horária é obrigatória.',
+    quantityRequired:'Quantidade de empreitada é obrigatória.',
+    rateIdRequired:'Código de ofício / taxa é obrigatório.',
+    invalidNumber:'Informe um número válido.',
+  }),/número válido/);
+});
+
 test('invalid hours throw translated-style error message',()=>{
   assert.throws(()=>buildTimesheetCreatePayload({
     projectId:'p1',workerId:'w1',workDate:'2026-12-30',payMode:'HOURLY',hours:'abc',rate:10,
@@ -51,5 +77,6 @@ test('invalid hours throw translated-style error message',()=>{
     rateRequired:'Taxa horária é obrigatória.',
     quantityRequired:'Quantidade de empreitada é obrigatória.',
     rateIdRequired:'Código de ofício / taxa é obrigatório.',
-  }),/Horas trabalhadas/);
+    invalidNumber:'Informe um número válido.',
+  }),/número válido/);
 });
