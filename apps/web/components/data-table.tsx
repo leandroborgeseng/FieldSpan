@@ -4,7 +4,7 @@ import Link from 'next/link';
 import {Columns3,Check,MoreHorizontal} from 'lucide-react';
 import {Badge,Button} from './ui';
 import {DENSITY_ROW_PX,NUMERIC_COLUMNS,readDensity,readVisibleColumns,sortRows,toggleSort,writeDensity,writeVisibleColumns,type SortState,type TableDensity} from './table-prefs';
-import {useI18n} from './i18n';
+import {useI18n,pluralLabel} from './i18n';
 
 export type DataColumn={key:string;label:string;numeric?:boolean};
 export type RowAction={id:string;label:string;onClick:()=>void;tone?:'primary'|'danger'|'default'};
@@ -122,10 +122,10 @@ export function DataTable({listKey,columns,rows,renderCell,hrefFor,selectable,se
 }
 
 export function BatchActionBar({count,onApprove,onReturn,onClear,busy,returnLabel}:{count:number;onApprove:()=>void;onReturn:()=>void;onClear:()=>void;busy?:boolean;returnLabel?:string}){
-  const {t}=useI18n();
+  const {t,locale}=useI18n();
   if(count<=0)return null;
   return <div className="batch-bar" role="region" aria-label={t('batch.bar')}>
-    <strong>{t('batch.selected',{n:count})}</strong>
+    <strong>{pluralLabel(locale,'batch.selected',count)}</strong>
     <Button size="sm" disabled={busy} onClick={onApprove}>{t('action.approve')}</Button>
     <Button size="sm" variant="outline" disabled={busy} onClick={onReturn}>{returnLabel??t('action.return')}</Button>
     <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>{t('batch.clear')}</Button>

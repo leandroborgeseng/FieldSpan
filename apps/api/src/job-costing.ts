@@ -226,8 +226,8 @@ function formatPct(pct:number|null){
   return Number.isInteger(pct)?String(pct):pct.toFixed(2).replace(/\.?0+$/,'');
 }
 
-export function jobCostPanelToCsv(panel:JobCostPanel):string{
-  const header=['Cost code','Description','Category','Budgeted CAD','CO impact CAD','Revised CAD','Committed CAD','Actual CAD','Remaining CAD','Consumed %','Alert','Projected final CAD'];
+export function jobCostPanelToCsv(panel:JobCostPanel,headers?:string[]):string{
+  const header=headers??['Cost code','Description','Category','Budgeted CAD','CO impact CAD','Revised CAD','Committed CAD','Actual CAD','Remaining CAD','Consumed %','Alert','Projected final CAD'];
   const line=(r:JobCostRow)=>[
     r.code,
     r.description,

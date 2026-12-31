@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@fieldspan/domain": "workspace:*",
+    "@fieldspan/i18n": "workspace:*",
     "@nestjs/common": "11.2.16",
     "@nestjs/core": "11.2.16",
     "@nestjs/jwt": "^11.0.0",

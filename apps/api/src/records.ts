@@ -10,6 +10,9 @@ import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} f
 import {assertMutableStatus,buildDailyLogPdf,fetchOpenMeteoWeather,labourFromTimesheets,requireCloseSignature,requireReopenNote,type LabourEntry} from './daily-log';
 import {allocateNextCoNumber,assertMutableChangeOrder,buildChangeOrderPdf,formatCoNumber,normalizeLines,requireRejectOrVoidNote,revisedContractCents,summarizeLines,type ChangeOrderLine} from './change-order';
 import {budgetAmountToCents,buildJobCostPanel,committedPoCents,costCodeDeleteBlocked,jobCostPanelToCsv,nextPoNumberFromMax,receivedPoCents,type JobCostRowInput} from './job-costing';
+import {translate} from '@fieldspan/i18n';
+import {actorLocale,changeOrderPdfLabels,dailyLogPdfLabels,jobCostCsvHeaders} from './locale';
+import {API_ERROR_CODES,bad,conflict,forbidden,notFound} from './api-error';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
@@ -35,7 +38,7 @@ const select=(key:ResourceKey)=>{
 };
 const version=z.number().int().positive();
 const fieldInput=z.object({data:z.record(z.unknown()),version:version.optional()}).strict();
-const denied=()=>new ForbiddenException('You do not have permission for this operation.');
+const denied=()=>forbidden(API_ERROR_CODES.FORBIDDEN,'You do not have permission for this operation.');
 const n=(value:unknown)=>Number(value??0);
 @Injectable()
 export class RecordService{
@@ -221,7 +224,7 @@ export class RecordService{
   const data={...input};const all={...old,...data};
   if(key==='timesheets'){
    if(all.payMode==='HOURLY'){
-    if(n(all.hours)<=0)throw new BadRequestException('Hours must be greater than zero.');
+    if(n(all.hours)<=0)throw bad(API_ERROR_CODES.TIMESHEET_HOURS_REQUIRED,'Hours must be greater than zero.');
     if(a.role==='WORKER'){
      const worker=await tx.worker.findUnique({where:{id_orgId:{id:all.workerId,orgId:a.orgId}}});
      if(!worker)throw denied();
@@ -229,7 +232,7 @@ export class RecordService{
     }
     data.quantity=0;data.rateId=null;
    }else{
-    if(n(all.quantity)<=0||!all.rateId)throw new BadRequestException('Piecework requires a positive quantity and a trade rate.');
+    if(n(all.quantity)<=0||!all.rateId)throw bad(API_ERROR_CODES.PIECEWORK_REQUIRED,'Piecework requires a positive quantity and a trade rate.');
     const rate=await tx.rate.findUnique({where:{id_orgId:{id:all.rateId,orgId:a.orgId}}});
     if(!rate||rate.payMode!=='PIECEWORK'||rate.status!=='ACTIVE')throw new BadRequestException('Select an active piecework rate.');
     data.rate=rate.rate;data.hours=0;
@@ -326,7 +329,7 @@ export class RecordService{
     return row;
    }catch(e){
     if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='daily-logs'){
-     throw new ConflictException('A daily log already exists for this project and date.');
+     throw conflict(API_ERROR_CODES.DAILY_LOG_DUPLICATE,'A daily log already exists for this project and date.');
     }
     if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='cost-codes'){
      throw new ConflictException('A cost code with this code already exists on the project.');
@@ -479,7 +482,8 @@ export class RecordService{
   if(!project)throw new NotFoundException('Project not found.');
   return fetchOpenMeteoWeather(project.city,project.province);
  }
- async pdf(a:Actor,id:string,res:Response){
+ async pdf(a:Actor,id:string,res:Response,localeQuery?:string){
+  const locale=actorLocale(a,localeQuery);
   const row=await this.one(this.db,'daily-logs',a,id);
   const project=await this.db.project.findUnique({where:{id_orgId:{id:String(row.projectId),orgId:a.orgId}},select:{name:true,code:true}});
   const location=row.locationId?await this.db.location.findUnique({where:{id_orgId:{id:String(row.locationId),orgId:a.orgId}},select:{name:true}}):null;
@@ -492,24 +496,25 @@ export class RecordService{
    projectName:project?.name??'Project',
    projectCode:project?.code??'',
    locationName:location?.name,
-   status:String(row.status),
-   weatherSource:String(row.weatherSource??'NONE'),
+   status:translate(locale,'status.'+String(row.status))==='status.'+String(row.status)?String(row.status):translate(locale,'status.'+String(row.status)),
+   weatherSource:(()=>{const raw=String(row.weatherSource??'NONE');const key='status.'+raw;const tr=translate(locale,key);return tr===key?raw:tr;})(),
    weatherSummary:row.weatherSummary,
    weatherTempC:row.weatherTempC==null?null:Number(row.weatherTempC),
    weatherNotes:row.weatherNotes,
-   labour,
+   labour:labour.map(e=>({...e,status:translate(locale,'status.'+e.status)==='status.'+e.status?e.status:translate(locale,'status.'+e.status),payMode:e.payMode})),
    labourNotes:row.labourNotes,
    activities:row.activities,
    equipmentReceived:row.equipmentReceived,
    materialsReceived:row.materialsReceived,
    occurrences:row.occurrences,
-   occurrenceCategory:row.occurrenceCategory,
-   occurrenceImpact:row.occurrenceImpact,
+   occurrenceCategory:row.occurrenceCategory==null?null:String(row.occurrenceCategory),
+   occurrenceImpact:row.occurrenceImpact==null?null:String(row.occurrenceImpact),
    visitors:row.visitors,
    photos,
    supervisorSignature:row.supervisorSignature,
    closedAt:row.closedAt?new Date(row.closedAt).toISOString():null,
    authorName:author?.name??author?.email??null,
+   labels:dailyLogPdfLabels(locale),
   });
   await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'daily-logs',recordId:id,action:'EXPORT_PDF'}});
   res.setHeader('Content-Type','application/pdf');
@@ -537,28 +542,36 @@ export class RecordService{
    return this.one(tx,'daily-logs',a,id);
   });
  }
- async changeOrderPdf(a:Actor,id:string,res:Response){
+ async changeOrderPdf(a:Actor,id:string,res:Response,localeQuery?:string){
+  const locale=actorLocale(a,localeQuery);
   const row=await this.one(this.db,'change-orders',a,id);
   const project=await this.db.project.findUnique({where:{id_orgId:{id:String(row.projectId),orgId:a.orgId}},select:{name:true,code:true}});
   const author=await this.db.user.findUnique({where:{id:String(row.createdBy)},select:{name:true,email:true}});
   const lines=Array.isArray(row.lines)?row.lines as ChangeOrderLine[]:[];
+  const coNum=formatCoNumber(Number(row.coNumber));
   const pdf=await buildChangeOrderPdf({
    number:Number(row.coNumber??0),
    title:String(row.title),
    description:row.description,
    projectName:project?.name??'Project',
    projectCode:project?.code??'',
-   status:String(row.status),
+   status:translate(locale,'status.'+String(row.status))==='status.'+String(row.status)?String(row.status):translate(locale,'status.'+String(row.status)),
    scheduleImpactDays:Number(row.scheduleImpactDays??0),
-   lines,
+   lines:lines.map(l=>{
+    const unitRaw=String(l.unit||'each');
+    const unitKey='unit.'+unitRaw;
+    const unitTranslated=translate(locale,unitKey);
+    return {...l,unit:unitTranslated===unitKey?unitRaw:unitTranslated};
+   }),
    costTotalCents:Number(row.costTotalCents??0),
    priceTotalCents:Number(row.priceTotalCents??0),
    authorName:author?.name??author?.email??null,
    decisionNote:row.decisionNote,
+   labels:changeOrderPdfLabels(locale,coNum,Number(row.scheduleImpactDays??0)),
   });
   await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'change-orders',recordId:id,action:'EXPORT_PDF'}});
   res.setHeader('Content-Type','application/pdf');
-  res.setHeader('Content-Disposition',`attachment; filename="${formatCoNumber(Number(row.coNumber))}.pdf"`);
+  res.setHeader('Content-Disposition',`attachment; filename="${coNum}.pdf"`);
   res.send(pdf);
  }
  async attachChangeOrderFile(a:Actor,id:string,body:unknown){
@@ -680,12 +693,13 @@ export class RecordService{
    rows,
   });
  }
- async jobCostingCsv(a:Actor,projectId:string,res:Response){
+ async jobCostingCsv(a:Actor,projectId:string,res:Response,localeQuery?:string){
+  const locale=actorLocale(a,localeQuery);
   const panel=await this.jobCosting(a,projectId);
   await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'job-costing',recordId:projectId,action:'EXPORT_CSV'}});
   res.setHeader('Content-Type','text/csv; charset=utf-8');
   res.attachment('job-costing-'+panel.projectCode+'.csv');
-  res.send(jobCostPanelToCsv(panel));
+  res.send(jobCostPanelToCsv(panel,jobCostCsvHeaders(locale)));
  }
  async upload(a:Actor,id:string,body:unknown){
   const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version}).strict().parse(body);
@@ -745,15 +759,15 @@ export class RecordController{
   return this.service.weatherPreview(r.actor,projectId);
  }
  @Get('projects/:id/contract') projectContract(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.projectContract(r.actor,id);}
- @Get('projects/:id/job-costing.csv') jobCostingCsv(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.jobCostingCsv(r.actor,id,res);}
+ @Get('projects/:id/job-costing.csv') jobCostingCsv(@Req()r:AuthedRequest,@Param('id')id:string,@Query('locale')locale:string|undefined,@Res()res:Response){return this.service.jobCostingCsv(r.actor,id,res,locale);}
  @Get('projects/:id/job-costing') jobCosting(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.jobCosting(r.actor,id);}
  @Get(':resource') list(@Req()r:AuthedRequest,@Param('resource')k:string,@Query('offset')offset='0',@Query('limit')limit='100'){
   return this.service.list(keyOf(k),r.actor,z.coerce.number().int().min(0).max(100000).parse(offset),z.coerce.number().int().min(1).max(200).parse(limit));
  }
  @Get(':resource/options') options(@Req()r:AuthedRequest,@Param('resource')k:string){return this.service.formOptions(keyOf(k),r.actor);}
  @Get(':resource/:id/history') history(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.history(keyOf(k),r.actor,id);}
- @Get('daily-logs/:id/pdf') pdf(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.pdf(r.actor,id,res);}
- @Get('change-orders/:id/pdf') changeOrderPdf(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.changeOrderPdf(r.actor,id,res);}
+ @Get('daily-logs/:id/pdf') pdf(@Req()r:AuthedRequest,@Param('id')id:string,@Query('locale')locale:string|undefined,@Res()res:Response){return this.service.pdf(r.actor,id,res,locale);}
+ @Get('change-orders/:id/pdf') changeOrderPdf(@Req()r:AuthedRequest,@Param('id')id:string,@Query('locale')locale:string|undefined,@Res()res:Response){return this.service.changeOrderPdf(r.actor,id,res,locale);}
  @Get(':resource/:id') one(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.get(keyOf(k),r.actor,id);}
  @Post(':resource') async create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertCreateInput(key,r.actor,body);

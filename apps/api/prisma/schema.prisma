@@ -94,6 +94,8 @@ model User {
   passwordHash String
   role         Role
   active       Boolean      @default(true)
+  /// User UI locale preference (en | pt-BR | es | fr-CA). Null → Accept-Language / en.
+  locale       String?
   workerId     String?
   worker       Worker?      @relation(fields: [workerId, orgId], references: [id, orgId])
   sessions     Session[]

@@ -13,7 +13,8 @@ export function CommandPalette({actor,open,onOpenChange,onShowShortcuts}:{actor:
   const [active,setActive]=useState(0);
   const inputRef=useRef<HTMLInputElement>(null);
   const actions=useMemo(()=>defaultPaletteActions(actor.role),[actor.role]);
-  const filtered=useMemo(()=>filterPaletteActions(actions,query),[actions,query]);
+  const localize=(a:PaletteAction)=>({label:t(a.labelKey),group:t(a.groupKey)});
+  const filtered=useMemo(()=>filterPaletteActions(actions,query,localize),[actions,query,t]);
 
   useEffect(()=>{
     if(!open){setQuery('');setActive(0);return;}
@@ -33,17 +34,17 @@ export function CommandPalette({actor,open,onOpenChange,onShowShortcuts}:{actor:
   if(!open)return null;
   return <div className="cmdk-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onOpenChange(false);}}>
     <div className="cmdk" role="dialog" aria-modal="true" aria-label={t('palette.title')}>
-      <div className="cmdk-input"><Search size={18}/><input ref={inputRef} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.placeholder')}
+      <div className="cmdk-input"><Search size={18}/><label className="sr-only" htmlFor="cmdk-search">{t('palette.searchLabel')}</label><input id="cmdk-search" ref={inputRef} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.searchLabel')} name="command-search"
         onKeyDown={e=>{
           if(e.key==='Escape'){e.preventDefault();onOpenChange(false);}
           if(e.key==='ArrowDown'){e.preventDefault();setActive(i=>Math.min(filtered.length-1,i+1));}
           if(e.key==='ArrowUp'){e.preventDefault();setActive(i=>Math.max(0,i-1));}
           if(e.key==='Enter'&&filtered[active]){e.preventDefault();run(filtered[active]);}
         }}/></div>
-      <div className="cmdk-list" role="listbox">
-        {filtered.length===0?<p className="muted cmdk-empty">{t('palette.empty')}</p>:filtered.map((a,i)=><button key={a.id} role="option" aria-selected={i===active} className={'cmdk-item'+(i===active?' active':'')} onMouseEnter={()=>setActive(i)} onClick={()=>run(a)}>
-          <span><small>{a.group}</small><strong>{a.label}</strong></span><CornerDownLeft size={14}/>
-        </button>)}
+      <div className="cmdk-list" role="listbox" aria-label={t('palette.results')}>
+        {filtered.length===0?<p className="muted cmdk-empty">{t('palette.empty')}</p>:filtered.map((a,i)=>{const loc=localize(a);return <button key={a.id} type="button" role="option" aria-selected={i===active} className={'cmdk-item'+(i===active?' active':'')} onMouseEnter={()=>setActive(i)} onClick={()=>run(a)}>
+          <span><small>{loc.group}</small><strong>{loc.label}</strong></span><CornerDownLeft size={14}/>
+        </button>;})}
       </div>
       <div className="cmdk-foot"><kbd>Esc</kbd> {t('palette.close')} · <kbd>⌘K</kbd> {t('palette.toggle')}</div>
     </div>
@@ -57,7 +58,7 @@ export function ShortcutsMap({open,onClose}:{open:boolean;onClose:()=>void}){
     ['Ctrl / ⌘ K',t('shortcut.palette')],
     ['?',t('shortcut.map')],
     ['Esc',t('shortcut.esc')],
-    ['g then o / t / p / a',t('shortcut.goto')],
+    [t('shortcut.gotoKeys'),t('shortcut.goto')],
   ];
   return <div className="cmdk-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
     <div className="cmdk shortcuts-map" role="dialog" aria-modal="true" aria-label={t('shortcut.title')}>

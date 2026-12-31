@@ -2,10 +2,13 @@ import {BadRequestException,Body,Controller,Get,Inject,Param,Patch,Post,Query,Re
 import {z} from 'zod';
 import type {Response} from 'express';
 import {dollarsToCents,provinces} from '@fieldspan/domain';
+import {ENABLED_LOCALES,isEnabledLocale,normalizeLocale} from '@fieldspan/i18n';
 import {Db} from './db';
 import {alertFor,committedPoCents,receivedPoCents,type JobCostAlert} from './job-costing';
 import {hashPassword,requireAdmin,requireManager,SessionGuard,type AuthedRequest} from './security';
-const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true} as const;
+import {actorLocale,payrollCsvHeaders} from './locale';
+import {API_ERROR_CODES,bad} from './api-error';
+const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true,locale:true} as const;
 const date=(v:Date)=>v.toISOString().slice(0,10);
 const sum=(rows:{amountCents:unknown}[])=>rows.reduce((total,row)=>total+Number(row.amountCents),0);
 function csv(value:unknown){let s=String(value??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
@@ -105,7 +108,15 @@ export class WorkspaceController{
  @Patch('settings')
  async settingsUpdate(@Req()r:AuthedRequest,@Body()body:unknown){
   requireAdmin(r.actor);
-  const p=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit']),language:z.enum(['en-CA','fr-CA']).optional()}).strict().parse(body);
+  const raw=z.object({name:z.string().trim().min(2).max(120),province:z.enum(provinces as [string,...string[]]),timezone:z.enum(['America/Toronto','America/Vancouver','America/Edmonton','America/Winnipeg','America/Regina','America/Halifax','America/St_Johns','America/Moncton','America/Whitehorse','America/Yellowknife','America/Iqaluit']),language:z.string().trim().max(16).optional()}).strict().parse(body);
+  // Org language lists follow ENABLED_LOCALES (legacy en-CA → en). Disabled values (fr-CA) are rejected on write.
+  let language=raw.language;
+  if(language!=null){
+    const normalized=normalizeLocale(language)??(language==='en-CA'?'en':null);
+    if(!normalized||!isEnabledLocale(normalized)||!ENABLED_LOCALES.includes(normalized))throw bad(API_ERROR_CODES.VALIDATION_ERROR,'Unsupported locale.');
+    language=normalized;
+  }
+  const p={...raw,language};
   const [org]=await this.db.$transaction([this.db.organisation.update({where:{id:r.actor.orgId},data:p,select:{name:true,province:true,timezone:true,currency:true,language:true}}),this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'UPDATE',resource:'organisation',recordId:r.actor.orgId}})]);
   return org;
  }
@@ -196,10 +207,11 @@ export class WorkspaceController{
   return {from,to,labourCents:sum(labour),materialCents:sum(material),committedCents:sum(orders),labour,material,orders};
  }
  @Get('payroll.csv')
- async exportPayroll(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string,@Res()res:Response){
+ async exportPayroll(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string,@Query('locale')locale:string|undefined,@Res()res:Response){
   const data=await this.finance(r,from,to);
   await this.db.auditLog.create({data:{orgId:r.actor.orgId,actorId:r.actor.id,action:'EXPORT',resource:'payroll',recordId:from+'_'+to}});
-  const lines=[['Date','Worker','Project','Pay mode','Hours','Piece quantity','CAD rate','Gross CAD (before deductions)'],...data.labour.map(x=>[x.workDate,x.worker.name,x.project.name,x.payMode,x.hours,x.quantity,x.rate,(Number(x.amountCents)/100).toFixed(2)])];
+  const header=payrollCsvHeaders(actorLocale(r.actor,locale));
+  const lines=[header,...data.labour.map(x=>[x.workDate,x.worker.name,x.project.name,x.payMode,x.hours,x.quantity,x.rate,(Number(x.amountCents)/100).toFixed(2)])];
   res.setHeader('Content-Type','text/csv; charset=utf-8');res.attachment('fieldspan-approved-labour.csv');res.send('\uFEFF'+lines.map(l=>l.map(csv).join(',')).join('\r\n'));
  }
 }

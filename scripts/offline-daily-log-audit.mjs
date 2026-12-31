@@ -92,7 +92,7 @@ await page.evaluate(async(b64)=>{
 await page.waitForTimeout(500);
 await shot('dl-offline-filled.png');
 
-await page.locator('.sticky-form-actions button',{hasText:/^Create$|^Créer$|Create daily|Nouveau/i}).first().click({timeout:10000});
+await page.locator('.sticky-form-actions button',{hasText:/^Create$|^Créer$|^Criar$|^Crear$|Create daily|Nouveau|Criar |Crear /i}).first().click({timeout:10000});
 await page.waitForTimeout(2000);
 await shot('dl-offline-queued.png');
 

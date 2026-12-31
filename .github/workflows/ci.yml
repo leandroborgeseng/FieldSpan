@@ -7,6 +7,20 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fieldspan
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fieldspan"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,6 +35,71 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Migrate and seed demo data for residual audit
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/fieldspan
+          JWT_SECRET: ci-jwt-secret-fieldspan-validate-only-32
+          APP_ORIGIN: http://127.0.0.1:3000
+          COOKIE_SECURE: "false"
+          HOST: 127.0.0.1
+          PORT: "4000"
+          SEED_DEMO: "true"
+          SEED_ADMIN_EMAIL: ci-admin@example.test
+          SEED_ADMIN_PASSWORD: CiAdminPassword123!
+          SEED_ORG_NAME: Fieldspan CI Residual
+          SEED_WORKER_PASSWORD: CiWorkerPassword123!
+        run: |
+          cat > apps/api/.env <<EOF
+          DATABASE_URL=${DATABASE_URL}
+          JWT_SECRET=${JWT_SECRET}
+          APP_ORIGIN=${APP_ORIGIN}
+          COOKIE_SECURE=${COOKIE_SECURE}
+          SEED_ADMIN_EMAIL=${SEED_ADMIN_EMAIL}
+          SEED_ADMIN_PASSWORD=${SEED_ADMIN_PASSWORD}
+          SEED_DEMO=true
+          SEED_ORG_NAME=${SEED_ORG_NAME}
+          SEED_WORKER_PASSWORD=${SEED_WORKER_PASSWORD}
+          HOST=${HOST}
+          PORT=${PORT}
+          EOF
+          pnpm db:deploy
+          pnpm db:seed
+      - name: Start API and web
+        env:
+          API_INTERNAL_URL: http://127.0.0.1:4000
+        run: |
+          pnpm --filter @fieldspan/api start > /tmp/api.log 2>&1 &
+          echo $! > /tmp/api.pid
+          pnpm --filter @fieldspan/web start > /tmp/web.log 2>&1 &
+          echo $! > /tmp/web.pid
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:4000/api/health >/dev/null && curl -sf http://127.0.0.1:3000/ >/dev/null; then
+              echo "stack ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API log:"; tail -n 80 /tmp/api.log || true
+          echo "Web log:"; tail -n 80 /tmp/web.log || true
+          exit 1
+      - name: Residual English audit pt-BR
+        env:
+          FS_LOCALE: pt-BR
+          APP_URL: http://127.0.0.1:3000
+          SEED_ADMIN_EMAIL: ci-admin@example.test
+          SEED_ADMIN_PASSWORD: CiAdminPassword123!
+          RESIDUAL_OUT: /tmp/residual-pt-BR
+        run: node scripts/residual-english-audit.mjs
+      - name: Residual English audit es
+        env:
+          FS_LOCALE: es
+          APP_URL: http://127.0.0.1:3000
+          SEED_ADMIN_EMAIL: ci-admin@example.test
+          SEED_ADMIN_PASSWORD: CiAdminPassword123!
+          RESIDUAL_OUT: /tmp/residual-es
+        run: node scripts/residual-english-audit.mjs
 
   docker-pilot:
     runs-on: ubuntu-latest

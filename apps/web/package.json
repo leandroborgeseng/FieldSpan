@@ -7,11 +7,12 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3000",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test components/nav.test.ts components/offline/offline.test.ts components/manifest.test.ts components/timesheet-payload.test.ts components/desktop-redesign.test.ts components/table-prefs.test.ts",
+    "test": "tsx --test components/nav.test.ts components/offline/offline.test.ts components/manifest.test.ts components/timesheet-payload.test.ts components/po-payload.test.ts components/locale-number.test.ts components/desktop-redesign.test.ts components/table-prefs.test.ts",
     "test:mobile": "tsx ../../scripts/mobile-audit.mjs"
   },
   "dependencies": {
     "@fieldspan/domain": "workspace:*",
+    "@fieldspan/i18n": "workspace:*",
     "@radix-ui/react-slot": "^1.2.3",
     "browser-image-compression": "^2.0.2",
     "class-variance-authority": "^0.7.1",
