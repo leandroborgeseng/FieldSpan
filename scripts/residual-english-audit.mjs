@@ -68,6 +68,10 @@ const ALLOW_PHRASES=[
   /New Brunswick/g,/Nova Scotia/g,/Prince Edward Island/g,/British Columbia/g,
   /Northwest Territories/g,/Newfoundland and Labrador/g,
   /Open-Meteo/gi,
+  // Seed / demo entity names (English by design in fixtures)
+  /Prepare next floor/gi,/Field worker/gi,/Modal cancel keep/gi,/Modal delete unused/gi,
+  /Building Supply/gi,/Main building/gi,/Cedar Quay/gi,/Corridor C-\d+/gi,
+  /Daily log photo/gi,/Harbour East/gi,/north elevation/gi,
 ];
 
 const BANNED=[
@@ -109,10 +113,11 @@ const BANNED_PHRASES=[
 /** Known English enum / unit tokens that must never appear raw in pt-BR/es. */
 const RAW_ENUM_WORDS=new Set([
   'Photo','Drawing','Certificate','Report','Other','Building','Floor','Unit',
-  'Metric','Imperial','each','sheet','box','bag','hour','LOGIN','CREATE','UPDATE',
+  'Metric','each','sheet','box','bag','hour','LOGIN','CREATE','UPDATE','PHOTO',
   'DELETE','EXPORT','EXPORT_CSV','EXPORT_PDF','SEED_DEMO','PASSWORD_CHANGED',
   'ORDERED','PART_RECEIVED','SUBMITTED','APPROVED','DRAFT','RECEIVED','HOURLY','PIECEWORK',
 ]);
+// Imperial stays English (Canadian construction) — listed in ALLOW.
 
 function tokenize(text){
   return text
@@ -235,7 +240,7 @@ async function harvestCopy(page,{includePalette=false,includeShortcuts=false}={}
       if(val.length>24||/^c[a-z0-9]{20,}$/i.test(val)||/^[0-9a-f-]{24,}$/i.test(val))continue;
       const text=(opt.textContent||'').trim();
       if(/—/.test(text)||/\bModal (cancel|delete)\b/i.test(text))continue;
-      if(/\b(Building Supply|Main building)\b/i.test(text))continue;
+      if(/\b(Building Supply|Main building|Field worker|Prepare next floor)\b/i.test(text))continue;
       push(text);
     }
     return parts.join('\n');
