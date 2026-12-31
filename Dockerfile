@@ -11,6 +11,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/domain/package.json packages/domain/package.json
+COPY packages/i18n/package.json packages/i18n/package.json
 COPY apps/api/prisma/schema.prisma apps/api/prisma/schema.prisma
 RUN pnpm install --frozen-lockfile
 
@@ -18,6 +19,7 @@ FROM dependencies AS source
 COPY apps/api/ apps/api/
 COPY apps/web/ apps/web/
 COPY packages/domain/ packages/domain/
+COPY packages/i18n/ packages/i18n/
 RUN pnpm build:domain
 
 FROM source AS api-build
@@ -40,6 +42,7 @@ COPY --from=api-build --chown=node:node /app/apps/api/prisma ./apps/api/prisma
 COPY --from=api-build --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=api-build --chown=node:node /app/apps/api/assets ./apps/api/assets
 COPY --from=api-build --chown=node:node /app/packages/domain ./packages/domain
+COPY --from=api-build --chown=node:node /app/packages/i18n ./packages/i18n
 COPY --chown=node:node --chmod=755 docker/api-entrypoint.sh /usr/local/bin/fieldspan-api
 COPY --chown=node:node docker/api-config.cjs /app/docker/api-config.cjs
 USER node
