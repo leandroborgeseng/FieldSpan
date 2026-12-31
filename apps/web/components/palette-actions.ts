@@ -16,9 +16,11 @@ export function defaultPaletteActions(role:'ADMIN'|'MANAGER'|'WORKER'):PaletteAc
     {id:'nav-tasks',label:'Go to Tasks',group:'Navigate',keywords:'board',href:'/tasks'},
     {id:'nav-projects',label:'Go to Projects',group:'Navigate',href:'/projects'},
     {id:'nav-safety',label:'Go to Safety & JHA',group:'Navigate',keywords:'ast',href:'/safety'},
+    {id:'nav-daily-logs',label:'Go to Daily logs',group:'Navigate',keywords:'journal chantier diary',href:'/daily-logs'},
     {id:'nav-settings',label:'Go to Settings',group:'Navigate',href:'/settings'},
     {id:'create-timesheet',label:'New timesheet',group:'Create',keywords:'log hours',href:'/timesheets/new'},
     {id:'create-safety',label:'New daily JHA',group:'Create',keywords:'safety',href:'/safety/new'},
+    {id:'create-daily-log',label:'New daily log',group:'Create',keywords:'site report journal',href:'/daily-logs/new'},
     {id:'help-shortcuts',label:'Keyboard shortcuts',group:'Help',keywords:'? map',href:'#shortcuts'},
   ];
   if(manager){

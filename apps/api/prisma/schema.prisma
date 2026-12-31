@@ -42,6 +42,7 @@ model Organisation {
   incidentRecords         Incident[]
   progressRecordRecords   ProgressRecord[]
   documentRecords         Document[]
+  dailyLogRecords         DailyLog[]
   idempotencyRecords      IdempotencyRecord[]
   workflowEvents          WorkflowEvent[]
 }
@@ -177,6 +178,7 @@ model Project {
   linkedIncident_projectId         Incident[]         @relation("Incident_projectId")
   linkedProgressRecord_projectId   ProgressRecord[]   @relation("ProgressRecord_projectId")
   linkedDocument_projectId         Document[]         @relation("Document_projectId")
+  linkedDailyLog_projectId         DailyLog[]         @relation("DailyLog_projectId")
 
   @@unique([id, orgId])
   @@unique([orgId, code])
@@ -207,6 +209,7 @@ model Location {
   linkedMaterialUsage_locationId    MaterialUsage[]    @relation("MaterialUsage_locationId")
   linkedSafetyAssessment_locationId SafetyAssessment[] @relation("SafetyAssessment_locationId")
   linkedProgressRecord_locationId   ProgressRecord[]   @relation("ProgressRecord_locationId")
+  linkedDailyLog_locationId         DailyLog[]         @relation("DailyLog_locationId")
 
   @@unique([id, orgId])
   @@index([orgId, createdAt])
@@ -239,6 +242,7 @@ model Worker {
   linkedSafetyAssessment_workerId SafetyAssessment[] @relation("SafetyAssessment_workerId")
   linkedIncident_workerId         Incident[]         @relation("Incident_workerId")
   linkedDocument_workerId         Document[]         @relation("Document_workerId")
+  linkedDailyLog_workerId         DailyLog[]         @relation("DailyLog_workerId")
 
   @@unique([id, orgId])
   @@index([orgId, createdAt])
@@ -617,5 +621,48 @@ model Document {
   attachment   Bytes?
 
   @@unique([id, orgId])
+  @@index([orgId, createdAt])
+}
+
+model DailyLog {
+  id                  String       @id @default(cuid())
+  orgId               String
+  organisation        Organisation @relation(fields: [orgId], references: [id])
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  createdBy           String
+  version             Int          @default(1)
+  projectId           String
+  project             Project      @relation("DailyLog_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  locationId          String?
+  location            Location?    @relation("DailyLog_locationId", fields: [locationId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+  workDate            String
+  weatherSource       String       @default("NONE")
+  weatherSummary      String?
+  weatherTempC        Decimal?     @db.Decimal(20, 4)
+  weatherNotes        String?
+  labourNotes         String?
+  labourSnapshot      Json?
+  activities          String?
+  equipmentReceived   String?
+  materialsReceived   String?
+  occurrences         String?
+  occurrenceCategory  String?
+  occurrenceImpact    String?
+  visitors            String?
+  photoCaption        String?
+  photos              Json?
+  supervisorSignature String?
+  status              String       @default("DRAFT")
+  decisionNote        String?
+  approvedAt          DateTime?
+  approvedBy          String?
+  closedAt            DateTime?
+  closedBy            String?
+  workerId            String?
+  worker              Worker?      @relation("DailyLog_workerId", fields: [workerId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([id, orgId])
+  @@unique([orgId, projectId, workDate])
   @@index([orgId, createdAt])
 }

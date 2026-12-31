@@ -38,6 +38,7 @@ COPY --from=api-build --chown=node:node /app/apps/api/node_modules ./apps/api/no
 COPY --from=api-build --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=api-build --chown=node:node /app/apps/api/prisma ./apps/api/prisma
 COPY --from=api-build --chown=node:node /app/apps/api/dist ./apps/api/dist
+COPY --from=api-build --chown=node:node /app/apps/api/assets ./apps/api/assets
 COPY --from=api-build --chown=node:node /app/packages/domain ./packages/domain
 COPY --chown=node:node --chmod=755 docker/api-entrypoint.sh /usr/local/bin/fieldspan-api
 COPY --chown=node:node docker/api-config.cjs /app/docker/api-config.cjs

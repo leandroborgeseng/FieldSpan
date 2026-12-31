@@ -90,4 +90,5 @@ Mapping for all 87 proposed screen concepts. **Implemented** means a usable equi
 | 84 | Execute task | Simplified | Task details, updated quantity and notes |
 | 85 | Field photo capture | Simplified | Upload a photo file; no direct camera/PWA integration |
 | 86 | My week & approvals | Simplified | Worker own records and current-week dashboard |
-| 87 | Offline queue & sync | Deferred | Requires offline persistence and conflict resolution |
+| 87 | Offline queue & sync | Implemented | IndexedDB outbox for timesheets, JHA and daily logs with photo sync |
+| 88 | Daily log register | Implemented | Project/day uniqueness, labour from timesheets, weather, photos, workflow, PDF, offline |

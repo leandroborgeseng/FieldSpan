@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 export type Role = 'ADMIN' | 'MANAGER' | 'WORKER';
 export type Field = { key: string; label: string; type: 'text'|'textarea'|'date'|'number'|'money'|'select'|'reference'|'email'|'checkbox'; required?: boolean; choices?: string[]; ref?: ResourceKey; initial?: string|number|boolean|''; min?: number; max?: number; precision?: number; readOnly?: boolean; };
-export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents';
-export type ResourceDefinition = { title: string; singular: string; module: string; description: string; fields: Field[]; columns: string[]; worker?: 'read'|'own'|'create'; statuses?: string[]; transitions?: Record<string,string[]>; };
+export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents'|'daily-logs';
+export type ResourceDefinition = { title: string; singular: string; module: string; description: string; fields: Field[]; columns: string[]; worker?: 'read'|'own'|'create'|'project'; statuses?: string[]; transitions?: Record<string,string[]>; };
 const text=(key:string,label:string,required=true):Field=>({key,label,type:'text',required});
 const note=(key='notes',label='Notes'):Field=>({key,label,type:'textarea'});
 const date=(key:string,label:string,required=true):Field=>({key,label,type:'date',required});
@@ -18,6 +18,8 @@ const flow=['DRAFT','SUBMITTED','APPROVED','RETURNED'];
 const work=['OPEN','IN_PROGRESS','COMPLETE','CANCELLED'];
 const workTransitions={OPEN:['IN_PROGRESS','CANCELLED'],IN_PROGRESS:['OPEN','COMPLETE','CANCELLED'],COMPLETE:[],CANCELLED:[]};
 const reviewTransitions={DRAFT:['SUBMITTED'],RETURNED:['SUBMITTED'],SUBMITTED:['APPROVED','RETURNED'],APPROVED:[]};
+const dailyLogStatuses=['DRAFT','SUBMITTED','APPROVED','RETURNED','CLOSED'];
+const dailyLogTransitions={DRAFT:['SUBMITTED'],RETURNED:['SUBMITTED'],SUBMITTED:['APPROVED','RETURNED'],APPROVED:['CLOSED'],CLOSED:['DRAFT']};
 export const resources: Record<ResourceKey,ResourceDefinition>={
  clients:{title:'Builders & clients',singular:'client',module:'Organisation',description:'Manage general contractors, developers and customer contacts.',fields:[text('name','Company name'),text('contact','Contact name',false),{key:'email',label:'Email',type:'email'},text('phone','Phone',false),text('city','City'),select('province','Province',provinces,'Ontario'),select('status','Status',active),note()],columns:['name','contact','city','province','status']},
  projects:{title:'Project portfolio',singular:'project',module:'Projects',description:'Manage worksites, schedules, budgets and responsible managers.',worker:'read',fields:[text('name','Project name'),text('code','Reference'),ref('clientId','Builder / client','clients',false),text('city','City'),select('province','Province',provinces,'Ontario'),text('manager','Project manager',false),date('startDate','Start date'),date('endDate','Target completion'),money('contractValue','Contract value (CAD)'),select('units','Measurement',['Imperial','Metric']),select('status','Status',['ACTIVE','ON_HOLD','COMPLETE','ARCHIVED']),note()],columns:['name','code','city','manager','contractValue','status']},
@@ -38,6 +40,25 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
  incidents:{title:'Incidents & corrective actions',singular:'incident',module:'Safety',description:'Log safety observations, incidents and follow-up actions.',fields:[ref('projectId','Project','projects'),date('workDate','Incident date'),select('severity','Classification',['NEAR_MISS','FIRST_AID','INCIDENT','OBSERVATION']),text('name','Summary'),note('notes','Details'),note('correctiveAction','Corrective action'),ref('workerId','Assigned owner','workers',false),date('dueDate','Target close date',false)],columns:['name','projectId','workDate','severity','dueDate','status'],statuses:work,transitions:workTransitions},
  progress:{title:'Progress by floor & trade',singular:'progress record',module:'Progress',description:'Capture planned and actual quantities per trade and area.',fields:[ref('projectId','Project','projects'),ref('locationId','Work area','locations'),text('trade','Trade'),date('workDate','As-of date'),num('targetQty','Planned quantity'),num('completedQty','Completed quantity'),select('unit','Unit',['sq ft','m²','each','linear ft']),note()],columns:['projectId','locationId','trade','workDate','targetQty','completedQty','unit']},
  documents:{title:'Documents & evidence',singular:'document',module:'Documents',description:'Register document revisions and attachment metadata.',worker:'create',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers',false),ref('taskId','Linked task','tasks',false),text('name','Document name'),select('kind','Document type',['Photo','Drawing','Certificate','Report','Other']),text('revision','Revision',false),note()],columns:['name','projectId','kind','revision','createdAt']},
+ 'daily-logs':{title:'Daily logs',singular:'daily log',module:'Site',description:'Record the worksite day: weather, labour, activities, deliveries, delays, visitors and photos.',worker:'project',fields:[
+  ref('projectId','Project','projects'),
+  ref('locationId','Work area','locations',false),
+  date('workDate','Log date'),
+  select('weatherSource','Weather source',['NONE','MANUAL','OPEN_METEO'],'NONE'),
+  text('weatherSummary','Weather summary',false),
+  {key:'weatherTempC',label:'Temperature (°C)',type:'number',required:false,min:-50,max:60,precision:1,initial:''},
+  note('weatherNotes','Weather notes'),
+  note('labourNotes','Labour adjustments / notes'),
+  note('activities','Activities completed'),
+  note('equipmentReceived','Equipment received'),
+  note('materialsReceived','Materials received'),
+  note('occurrences','Occurrences & delays'),
+  select('occurrenceCategory','Delay / occurrence reason',['NONE','WEATHER','MATERIAL','LABOUR','EQUIPMENT','ACCESS','OTHER'],'NONE'),
+  select('occurrenceImpact','Impact',['NONE','LOW','MEDIUM','HIGH'],'NONE'),
+  note('visitors','Visitors & inspections'),
+  text('photoCaption','Photo caption',false),
+  text('supervisorSignature','Supervisor signature',false),
+ ],columns:['workDate','projectId','locationId','authorName','weatherSource','weatherSummary','status'],statuses:dailyLogStatuses,transitions:dailyLogTransitions},
 };
 export const resourceKeys=Object.keys(resources) as ResourceKey[];
 export const isResource=(key:string):key is ResourceKey=>Object.prototype.hasOwnProperty.call(resources,key);
@@ -76,7 +97,10 @@ export function calculateCents(quantity:number,rate:number):number {
 }
 export function mayTransition(key:ResourceKey,from:string,to:string,role:Role):boolean {
  if(!resources[key].transitions?.[from]?.includes(to))return false;
- if(role==='WORKER') return ((key==='timesheets'||key==='safety')&&to==='SUBMITTED') || ((key==='tasks'||key==='work-orders')&&['OPEN','IN_PROGRESS','COMPLETE'].includes(to));
+ if(role==='WORKER'){
+  if(key==='daily-logs')return to==='SUBMITTED';
+  return ((key==='timesheets'||key==='safety')&&to==='SUBMITTED') || ((key==='tasks'||key==='work-orders')&&['OPEN','IN_PROGRESS','COMPLETE'].includes(to));
+ }
  return true;
 }
 export const cad=(cents:number)=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD',currencyDisplay:'narrowSymbol'}).format(cents/100);

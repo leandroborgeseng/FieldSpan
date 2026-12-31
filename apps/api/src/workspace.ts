@@ -96,14 +96,15 @@ export class WorkspaceController{
  async approvals(@Req()r:AuthedRequest){
   requireManager(r.actor);
   const orgId=r.actor.orgId;
-  const [timesheets,purchaseOrders,safety]=await Promise.all([
+  const [timesheets,purchaseOrders,safety,dailyLogs]=await Promise.all([
    this.db.timesheet.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,workerId:true,projectId:true,workDate:true,payMode:true,hours:true,quantity:true,amountCents:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
    this.db.purchaseOrder.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,poNumber:true,projectId:true,supplierId:true,materialId:true,requiredDate:true,quantity:true,amountCents:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
    this.db.safetyAssessment.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,workerId:true,workDate:true,activity:true,risk:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.dailyLog.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,locationId:true,workDate:true,weatherSource:true,weatherSummary:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
   ]);
   return {
-   counts:{timesheets:timesheets.length,purchaseOrders:purchaseOrders.length,safety:safety.length},
-   timesheets,purchaseOrders,safety,
+   counts:{timesheets:timesheets.length,purchaseOrders:purchaseOrders.length,safety:safety.length,dailyLogs:dailyLogs.length},
+   timesheets,purchaseOrders,safety,dailyLogs,
   };
  }
 

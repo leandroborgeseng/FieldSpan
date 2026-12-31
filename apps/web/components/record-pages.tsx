@@ -14,7 +14,7 @@ import {buildTimesheetCreatePayload} from './timesheet-payload';
 import {BatchActionBar,DataTable,type DataColumn} from './data-table';
 import {NUMERIC_COLUMNS} from './table-prefs';
 
-const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='poNumber'?'PO #':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
+const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='authorName'?'Author':c==='poNumber'?'PO #':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
 function valueOf(key:ResourceKey,col:string,row:Record<string,any>,options:Options){
  const value=row[col];const field=resources[key].fields.find(f=>f.key===col);
  if(col==='poNumber')return typeof value==='number'?'PO-'+String(value).padStart(4,'0'):'—';
@@ -36,9 +36,10 @@ const emptyCopy=(resource:ResourceKey,t:(k:string)=>string)=>{
  if(resource==='timesheets')return t('empty.timesheets');
  if(resource==='tasks')return t('empty.tasks');
  if(resource==='safety')return t('empty.safety');
+ if(resource==='daily-logs')return t('empty.dailyLogs');
  return t('empty.generic');
 };
-const APPROVAL_RESOURCES=new Set(['timesheets','purchase-orders','safety']);
+const APPROVAL_RESOURCES=new Set(['timesheets','purchase-orders','safety','daily-logs']);
 
 function ReturnModal({open,onClose,onConfirm,busy}:{open:boolean;onClose:()=>void;onConfirm:(note:string)=>void;busy?:boolean}){
  const {t}=useI18n();
@@ -62,8 +63,8 @@ function ReturnModal({open,onClose,onConfirm,busy}:{open:boolean;onClose:()=>voi
 
 export function ApprovalsPage({actor}:{actor:Actor}){
  const {t,locale}=useI18n();
- const [tab,setTab]=useState<'timesheets'|'purchase-orders'|'safety'>('timesheets');
- const [data,setData]=useState<{counts:{timesheets:number;purchaseOrders:number;safety:number};timesheets:Row[];purchaseOrders:Row[];safety:Row[]}|null>(null);
+ const [tab,setTab]=useState<'timesheets'|'purchase-orders'|'safety'|'daily-logs'>('timesheets');
+ const [data,setData]=useState<{counts:{timesheets:number;purchaseOrders:number;safety:number;dailyLogs:number};timesheets:Row[];purchaseOrders:Row[];safety:Row[];dailyLogs:Row[]}|null>(null);
  const [options,setOptions]=useState<Record<string,Options>>({});
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
@@ -74,17 +75,18 @@ export function ApprovalsPage({actor}:{actor:Actor}){
  const [returnTargets,setReturnTargets]=useState<Row[]>([]);
  const [notice,setNotice]=useState('');
  const resource=tab;
- const rows=tab==='timesheets'?data?.timesheets??[]:tab==='purchase-orders'?data?.purchaseOrders??[]:data?.safety??[];
+ const rows=tab==='timesheets'?data?.timesheets??[]:tab==='purchase-orders'?data?.purchaseOrders??[]:tab==='daily-logs'?data?.dailyLogs??[]:data?.safety??[];
  async function load(){
   setLoading(true);setError('');setFromCache('');
   try{
-   const [queue,tsOpt,poOpt,sfOpt]=await Promise.all([
+   const [queue,tsOpt,poOpt,sfOpt,dlOpt]=await Promise.all([
     api<any>('/workspace/approvals'),
     api<Options>('/records/timesheets/options'),
     api<Options>('/records/purchase-orders/options'),
     api<Options>('/records/safety/options'),
+    api<Options>('/records/daily-logs/options'),
    ]);
-   setData(queue);setOptions({timesheets:tsOpt,'purchase-orders':poOpt,safety:sfOpt});
+   setData(queue);setOptions({timesheets:tsOpt,'purchase-orders':poOpt,safety:sfOpt,'daily-logs':dlOpt});
   }catch(e){
    setError(message(e));
   }finally{setLoading(false);}
@@ -111,12 +113,13 @@ export function ApprovalsPage({actor}:{actor:Actor}){
    setSelected(new Set());setReturnOpen(false);await load();
   }catch(e){setError(message(e));}finally{setBusy(false);}
  }
- const counts=data?.counts??{timesheets:0,purchaseOrders:0,safety:0};
+ const counts=data?.counts??{timesheets:0,purchaseOrders:0,safety:0,dailyLogs:0};
  return <><PageHeader title={t('approvals.title')} description={t('approvals.description')}/>
   <div className="subnav">
    <button type="button" className={tab==='timesheets'?'selected':''} onClick={()=>setTab('timesheets')}>{t('approvals.timesheets')} ({counts.timesheets})</button>
    <button type="button" className={tab==='purchase-orders'?'selected':''} onClick={()=>setTab('purchase-orders')}>{t('approvals.pos')} ({counts.purchaseOrders})</button>
    <button type="button" className={tab==='safety'?'selected':''} onClick={()=>setTab('safety')}>{t('approvals.jhas')} ({counts.safety})</button>
+   <button type="button" className={tab==='daily-logs'?'selected':''} onClick={()=>setTab('daily-logs')}>{t('approvals.dailyLogs')} ({counts.dailyLogs})</button>
    <Link href="/timesheets">{t('approvals.allTimesheets')}</Link>
   </div>
   {notice&&<div role="status" className="success"><CheckCircle2 size={18}/>{notice}</div>}
@@ -165,7 +168,7 @@ export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:
  const visible=useMemo(()=>data.filter(r=>(!filter||r.status===filter)&&(!search||def.columns.some(c=>valueOf(resource,c,r,options).toLowerCase().includes(search.toLowerCase())))),[data,filter,search,def,resource,options]);
  const columns=def.columns.filter(c=>!(actor.role==='WORKER'&&resource==='projects'&&c==='contractValue')).map(c=>({key:c,label:label(resource,c),numeric:NUMERIC_COLUMNS.has(c)}));
  const statuses=def.statuses??def.fields.find(f=>f.key==='status')?.choices??[];
- const canCreate=actor.role!=='WORKER'||def.worker==='create';
+ const canCreate=actor.role!=='WORKER'||def.worker==='create'||def.worker==='project';
  const title=defaultFilter==='SUBMITTED'?t('approvals.title'):def.title;
  const description=defaultFilter==='SUBMITTED'?t('approvals.description'):def.description;
  const searching=!!(search||filter);
@@ -264,15 +267,15 @@ function ReadOnlyFields({resource,values,options}:{resource:ResourceKey;values:R
   return <div key={f.key}><dt>{f.label}</dt><dd>{display}</dd></div>;
  })}</dl>;
 }
-const photoResources=new Set(['safety','incidents','documents','purchase-orders','progress']);
+const photoResources=new Set(['safety','incidents','documents','purchase-orders','progress','daily-logs']);
 export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string|null;actor:Actor}){
  const {t,locale}=useI18n();
- const def=resources[resource];const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');const [history,setHistory]=useState<any[]>([]);const [returnOpen,setReturnOpen]=useState(false);
- useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options'),id?api<any[]>('/records/'+resource+'/'+id+'/history').catch(()=>[]):Promise.resolve([])]).then(async ([r,o,h])=>{if(!active)return;setRow(r);setOptions(o);setHistory(h);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);}).catch(e=>active&&setError(message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
+ const def=resources[resource];const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');const [history,setHistory]=useState<any[]>([]);const [returnOpen,setReturnOpen]=useState(false);const [closeSig,setCloseSig]=useState('');const [reopenOpen,setReopenOpen]=useState(false);
+ useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options'),id?api<any[]>('/records/'+resource+'/'+id+'/history').catch(()=>[]):Promise.resolve([])]).then(async ([r,o,h])=>{if(!active)return;setRow(r);setOptions(o);setHistory(h);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);if(r?.supervisorSignature)setCloseSig(String(r.supervisorSignature));}).catch(e=>active&&setError(message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
  useEffect(()=>{if(!photo){setPhotoUrl('');return;}const url=URL.createObjectURL(photo);setPhotoUrl(url);return ()=>URL.revokeObjectURL(url);},[photo]);
  const worker=actor.role==='WORKER';
- const editable=id?!!row&&(!['timesheets','safety','purchase-orders'].includes(resource)||['DRAFT','RETURNED'].includes(row.status))&&(!worker||def.worker==='create'||(['tasks','work-orders'].includes(resource)&&['OPEN','IN_PROGRESS'].includes(row.status))):!worker||def.worker==='create';
- const locked=(f:Field)=>!editable||(worker&&f.key==='workerId')||(resource==='timesheets'&&f.key==='rate'&&(worker||values.payMode==='PIECEWORK'))||(resource==='purchase-orders'&&f.key==='receivedQty'&&!id)||(worker&&!!id&&['tasks','work-orders'].includes(resource)&&!['notes','completedQty'].includes(f.key));
+ const editable=id?!!row&&(!['timesheets','safety','purchase-orders','daily-logs'].includes(resource)||['DRAFT','RETURNED'].includes(row.status))&&(!worker||def.worker==='create'||def.worker==='project'||(['tasks','work-orders'].includes(resource)&&['OPEN','IN_PROGRESS'].includes(row.status))):!worker||def.worker==='create'||def.worker==='project';
+ const locked=(f:Field)=>!editable||(worker&&f.key==='workerId')||(resource==='timesheets'&&f.key==='rate'&&(worker||values.payMode==='PIECEWORK'))||(resource==='purchase-orders'&&f.key==='receivedQty'&&!id)||(worker&&!!id&&['tasks','work-orders'].includes(resource)&&!['notes','completedQty'].includes(f.key))||(resource==='daily-logs'&&f.key==='supervisorSignature'&&worker);
  const isVisible=(f:Field)=>!(worker&&resource==='projects'&&f.key==='contractValue')&&!(resource==='timesheets'&&((values.payMode==='HOURLY'&&['quantity','rateId'].includes(f.key))||(values.payMode==='PIECEWORK'&&f.key==='hours')))&&!(resource==='purchase-orders'&&!id&&f.key==='receivedQty');
  const change=(key:string,v:any)=>{setValues(x=>{const next={...x,[key]:v};void saveDraft((id??'new')+':'+resource,resource,next).then(()=>setDraftNote(t('draft.local')+' · '+new Date().toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit'})));return next;});};
  async function save(e?:FormEvent){e?.preventDefault();setSaving(true);setError('');setSuccess('');
@@ -284,9 +287,9 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    }else{
     for(const f of def.fields){if(id&&locked(f))continue;if(!isVisible(f)&&f.key==='receivedQty')continue;let v=values[f.key];if(v==='')v=null;if(v===null&&f.required&&isVisible(f))throw Error(f.label+' is required.');if(isVisible(f)||(id&&data))data[f.key]=v;}
    }
-   if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety')){
+   if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety'||resource==='daily-logs')){
     const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;
-    await queueCreate(resource,data,resource==='safety'?attachment:undefined);
+    await queueCreate(resource as 'timesheets'|'safety'|'daily-logs',data,(resource==='safety'||resource==='daily-logs')?attachment:undefined);
     setSuccess(t('sync.pending'));
     router.push('/'+resource);return;
    }
@@ -294,6 +297,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    if(!id&&photo&&photoResources.has(resource)){
     const base64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(photo)});
     if(resource==='documents')await post('/records/documents/'+saved.id+'/attachment',{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',base64,version:saved.version});
+    else if(resource==='daily-logs')await post('/records/daily-logs/'+saved.id+'/photo',{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',base64,version:saved.version,caption:data.photoCaption||''});
     else {
      const doc=await post('/records/documents',{data:{projectId:data.projectId||saved.projectId,workerId:data.workerId||actor.workerId,name:(def.singular)+' photo',kind:'Photo'}});
      await post('/records/documents/'+doc.id+'/attachment',{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',base64,version:doc.version});
@@ -302,11 +306,11 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    if(!id){router.push('/'+resource+'/'+saved.id);return;}
    setRow(saved);setValues(initialValues(resource,saved));setSuccess(t('action.saved'));
   }catch(e){
-   if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety')){
+   if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety'||resource==='daily-logs')){
     try{
      const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;
      const payload=resource==='timesheets'?buildTimesheetCreatePayload(values,worker):(()=>{const d:Record<string,any>={};for(const f of def.fields){if(!isVisible(f))continue;let v=values[f.key];if(v==='')v=null;d[f.key]=v;}return d;})();
-     await queueCreate(resource as 'timesheets'|'safety',payload,resource==='safety'?attachment:undefined);
+     await queueCreate(resource as 'timesheets'|'safety'|'daily-logs',payload,(resource==='safety'||resource==='daily-logs')?attachment:undefined);
      setSuccess(t('sync.pending'));router.push('/'+resource);return;
     }catch{}
    }
@@ -318,10 +322,26 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
   try{
    const payload:Record<string,any>={version:row.version,status,note:note||undefined};
    if(['PART_RECEIVED','RECEIVED'].includes(status))payload.receivedQty=Number(received);
+   if(resource==='daily-logs'&&status==='CLOSED')payload.supervisorSignature=closeSig||values.supervisorSignature;
    const updated=await post('/records/'+resource+'/'+row.id+'/transition',payload);
-   setRow(updated);setValues(initialValues(resource,updated));setDecision('');setReceived('');setReturnOpen(false);setSuccess(t('action.statusUpdated'));
+   setRow(updated);setValues(initialValues(resource,updated));setDecision('');setReceived('');setReturnOpen(false);setReopenOpen(false);setSuccess(t('action.statusUpdated'));
    const h=await api<any[]>('/records/'+resource+'/'+row.id+'/history').catch(()=>[]);setHistory(h);
   }catch(e){setError(message(e))}finally{setSaving(false)}
+ }
+ async function fetchWeather(){
+  if(!values.projectId){setError('Select a project first.');return;}
+  setSaving(true);setError('');
+  try{
+   const wx=await api<{ok:boolean;summary:string|null;tempC:number|null;notes:string|null;error?:string}>('/records/daily-logs/weather?projectId='+values.projectId);
+   if(wx.ok){change('weatherSource','OPEN_METEO');change('weatherSummary',wx.summary??'');change('weatherTempC',wx.tempC??'');if(wx.notes)change('weatherNotes',wx.notes);setSuccess(t('daily.weatherFetch'));}
+   else {change('weatherSource','MANUAL');setError(t('daily.weatherUnavailable'));}
+  }catch{change('weatherSource','MANUAL');setError(t('daily.weatherOffline'));}
+  finally{setSaving(false);}
+ }
+ async function refreshLabour(){
+  if(!row)return;setSaving(true);setError('');
+  try{const updated=await post('/records/daily-logs/'+row.id+'/refresh-labour',{});setRow(updated);setSuccess(t('daily.refreshLabour'));}
+  catch(e){setError(message(e))}finally{setSaving(false)}
  }
  async function upload(){if(!file||!row)return;if(file.size>5*1024*1024){setError('File must be 5 MB or smaller.');return;}setSaving(true);setError('');try{
   const base64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file)});
@@ -331,21 +351,34 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  const transitions=row&&def.transitions?.[row.status]?.filter(t=>mayTransition(resource,row.status,t,actor.role))||[];
  const canApprove=transitions.includes('APPROVED');
  const canReturn=transitions.includes('RETURNED');
- const otherTransitions=transitions.filter(s=>!['APPROVED','RETURNED'].includes(s));
- const title=id?(row?.name??(resource==='purchase-orders'&&row?.poNumber?('PO-'+String(row.poNumber).padStart(4,'0')):(def.singular[0].toUpperCase()+def.singular.slice(1)+' details'))):'New '+def.singular;
- const backLabel=resource==='safety'?'Back to daily JHAs':'Back to '+def.title;
+ const canClose=transitions.includes('CLOSED');
+ const canReopen=transitions.includes('DRAFT')&&row?.status==='CLOSED';
+ const otherTransitions=transitions.filter(s=>{
+  if(['APPROVED','RETURNED','CLOSED'].includes(s))return false;
+  if(s==='DRAFT'&&row?.status==='CLOSED')return false;
+  return true;
+ });
+ const title=id?(row?.name??(resource==='purchase-orders'&&row?.poNumber?('PO-'+String(row.poNumber).padStart(4,'0')):resource==='daily-logs'&&row?(displayDate(String(row.workDate))+' daily log'):(def.singular[0].toUpperCase()+def.singular.slice(1)+' details'))):'New '+def.singular;
+ const backLabel=resource==='safety'?'Back to daily JHAs':resource==='daily-logs'?'Back to daily logs':'Back to '+def.title;
  const readOnlyMode=!!id&&!editable;
+ const labour=Array.isArray(row?.labourSnapshot)?row!.labourSnapshot as {workerName:string;trade:string;hours:number;quantity:number;payMode:string;status:string}[]:[];
+ const photos=Array.isArray(row?.photos)?row!.photos as {documentId:string;fileName?:string;caption?:string}[]:[];
  return <><Link href={'/'+resource} className="back-link"><ArrowLeft size={17}/> {backLabel}</Link><PageHeader title={title} description={id?'Review details and manage workflow.':def.description} action={row?.status&&<Badge value={row.status}/>}/>
  {editable&&<p className="required-legend">{t('required')}</p>}
  <ErrorBox error={error}/>{success&&<div role="status" className="success"><CheckCircle2 size={18}/>{success}</div>}{draftNote&&<p className="muted">{draftNote}</p>}{(id&&!row)?null:<div className="editor-layout"><Card title="Details" className="editor-card">{readOnlyMode?<ReadOnlyFields resource={resource} values={values} options={options}/>:<form onSubmit={save}><div className="fields">{def.fields.filter(isVisible).map(f=><div key={f.key} className={f.type==='textarea'||f.type==='checkbox'?'wide':''}>{inputField(f,values,options,change,locked(f))}</div>)}
- {(!id||resource==='documents')&&photoResources.has(resource)&&<div className="field wide photo-field"><span>{t('photo.take')}</span><label className="button button-outline button-md photo-button" style={{cursor:'pointer'}}><Camera size={18}/> {t('photo.take')}<input type="file" accept="image/*" capture="environment" hidden onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label>{photoUrl&&<><img className="photo-preview" src={photoUrl} alt="Preview"/><Button type="button" variant="ghost" onClick={()=>setPhoto(null)}>{t('photo.remove')}</Button></>}</div>}
+ {resource==='daily-logs'&&editable&&<div className="field wide"><Button type="button" variant="outline" disabled={saving||!values.projectId} onClick={()=>void fetchWeather()}>{t('daily.weatherFetch')}</Button></div>}
+ {(!id||resource==='documents'||(resource==='daily-logs'&&editable))&&photoResources.has(resource)&&<div className="field wide photo-field"><span>{t('photo.take')}</span><label className="button button-outline button-md photo-button" style={{cursor:'pointer'}}><Camera size={18}/> {t('photo.take')}<input type="file" accept="image/*" capture="environment" hidden onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label>{photoUrl&&<><img className="photo-preview" src={photoUrl} alt="Preview"/><Button type="button" variant="ghost" onClick={()=>setPhoto(null)}>{t('photo.remove')}</Button></>}</div>}
  </div>{editable&&<div className="form-footer"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving} type="submit">{saving?'Saving…':id?'Save changes':'Create '+def.singular}</Button></div>}</form>}</Card>
  <div className="stack-cards">{resource==='timesheets'&&<Kpi label="Estimated gross (CAD)" value={row?cad(Number(row.amountCents)):values.payMode==='HOURLY'&&!worker&&values.hours!==''&&values.rate!==''?cad(calculateCents(Number(values.hours||0),Number(values.rate||0))):'Calculated on save'} detail="Before deductions and statutory adjustments." icon={<RefreshCw size={18}/>}/>}
- {row&&<Card title={t('workflow.title')} className="workflow"><p className="muted">{t('workflow.current')}</p><Badge value={row.status??'ACTIVE'}/>{row.decisionNote&&<p className="decision-note">{row.decisionNote}</p>}{row.approvedAt&&<p className="muted">Approved {displayDate(row.approvedAt)}</p>}{row.signedAt&&<p className="muted">Signed {displayDate(row.signedAt)}</p>}
+ {resource==='daily-logs'&&row&&<Card title={t('daily.labour')} className="workflow"><div className="field-actions" style={{marginBottom:8}}>{editable&&<Button size="sm" variant="outline" disabled={saving} onClick={()=>void refreshLabour()}>{t('daily.refreshLabour')}</Button>}{row.id&&<Button size="sm" variant="outline" asChild><a href={'/api/records/daily-logs/'+row.id+'/pdf'}><Download size={16}/> {t('daily.pdf')}</a></Button>}</div>{labour.length?labour.map((e,i)=><p key={i} className="muted">{e.workerName} · {e.trade} · {e.payMode==='HOURLY'?e.hours+' h':e.quantity+' units'} · {statusLabel(e.status,locale)}</p>):<p className="muted">No submitted or approved timesheets for this project and day.</p>}</Card>}
+ {resource==='daily-logs'&&photos.length>0&&<Card title={t('daily.photos')} className="workflow">{photos.map(p=><p key={p.documentId} className="muted">{p.fileName||'photo'}{p.caption?': '+p.caption:''}</p>)}</Card>}
+ {row&&<Card title={t('workflow.title')} className="workflow"><p className="muted">{t('workflow.current')}</p><Badge value={row.status??'ACTIVE'}/>{row.decisionNote&&<p className="decision-note">{row.decisionNote}</p>}{row.approvedAt&&<p className="muted">Approved {displayDate(row.approvedAt)}</p>}{row.signedAt&&<p className="muted">Signed {displayDate(row.signedAt)}</p>}{row.closedAt&&<p className="muted">Closed {displayDate(row.closedAt)}{row.supervisorSignature?' · '+row.supervisorSignature:''}</p>}
  {(canApprove||canReturn)&&<div className="decision-actions">
   {canApprove&&<Button disabled={saving} onClick={()=>void applyStatus('APPROVED')}>{t('action.approve')}</Button>}
   {canReturn&&<Button variant="outline" disabled={saving} onClick={()=>setReturnOpen(true)}>{t('action.return')}</Button>}
  </div>}
+ {canClose&&<div className="other-transition-row"><label>{t('daily.signature')}<input value={closeSig} onChange={e=>setCloseSig(e.target.value)} placeholder="Supervisor name"/></label><Button disabled={saving||!closeSig.trim()} onClick={()=>void applyStatus('CLOSED')}>{t('daily.close')}</Button></div>}
+ {canReopen&&<Button variant="outline" disabled={saving} onClick={()=>setReopenOpen(true)}>{t('daily.reopen')}</Button>}
  {otherTransitions.length>0&&<div className="other-transitions">{otherTransitions.map(status=>{
   const needsQty=['PART_RECEIVED','RECEIVED'].includes(status);
   return <div key={status} className="other-transition-row">{needsQty&&<label>Cumulative received quantity<input type="number" inputMode="decimal" min={0} max={Number(row.quantity)} step=".01" value={received} onChange={e=>setReceived(e.target.value)}/></label>}
@@ -358,5 +391,6 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  </div></div>}
  {editable&&<div className="sticky-form-actions"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving} onClick={()=>void save()}>{saving?'Saving…':id?'Save':'Create'}</Button></div>}
  <ReturnModal open={returnOpen} busy={saving} onClose={()=>setReturnOpen(false)} onConfirm={note=>void applyStatus('RETURNED',note)}/>
+ <ReturnModal open={reopenOpen} busy={saving} onClose={()=>setReopenOpen(false)} onConfirm={note=>void applyStatus('DRAFT',note)}/>
 </>;
 }

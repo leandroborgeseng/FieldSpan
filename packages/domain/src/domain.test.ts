@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {calculateCents,mayTransition,validateFields,human} from './index';
+import {calculateCents,mayTransition,validateFields,human,resources} from './index';
 test('human preserves JHA and Québec spelling',()=>{
  assert.equal(human('JHA'),'JHA');
  assert.equal(human('daily jha register'),'Daily JHA Register');
@@ -15,6 +15,33 @@ test('workers cannot self approve, and approved records cannot be reopened',()=>
  assert.equal(mayTransition('timesheets','SUBMITTED','APPROVED','WORKER'),false);
  assert.equal(mayTransition('timesheets','DRAFT','SUBMITTED','WORKER'),true);
  assert.equal(mayTransition('timesheets','APPROVED','DRAFT','ADMIN'),false);
+});
+test('daily log workflow: workers submit; managers close and reopen',()=>{
+ assert.equal(mayTransition('daily-logs','DRAFT','SUBMITTED','WORKER'),true);
+ assert.equal(mayTransition('daily-logs','SUBMITTED','APPROVED','WORKER'),false);
+ assert.equal(mayTransition('daily-logs','APPROVED','CLOSED','MANAGER'),true);
+ assert.equal(mayTransition('daily-logs','CLOSED','DRAFT','ADMIN'),true);
+ assert.equal(mayTransition('daily-logs','CLOSED','DRAFT','WORKER'),false);
+});
+test('daily log uniqueness fields validate project date and weather',()=>{
+ const row=validateFields('daily-logs',{
+  projectId:'proj_zzteste',
+  workDate:'2026-12-31',
+  weatherSource:'MANUAL',
+  weatherSummary:'Clear',
+  weatherTempC:-2,
+  occurrenceCategory:'NONE',
+  occurrenceImpact:'NONE',
+  activities:'Framing',
+ });
+ assert.equal(row.workDate,'2026-12-31');
+ assert.equal(row.weatherSource,'MANUAL');
+ assert.throws(()=>validateFields('daily-logs',{workDate:'2026-02-31'},true));
+});
+test('daily log list columns include author for desktop DataTable',()=>{
+ assert.ok(resources['daily-logs'].columns.includes('authorName'));
+ assert.ok(resources['daily-logs'].columns.includes('workDate'));
+ assert.equal(resources['daily-logs'].fields.some(f=>f.key==='authorName'),false);
 });
 test('reject overposting, impossible dates and invalid quantities',()=>{
  assert.throws(()=>validateFields('timesheets',{orgId:'other'},true));

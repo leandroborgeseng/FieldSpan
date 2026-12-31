@@ -1,5 +1,6 @@
 import {test,before} from 'node:test';
 import assert from 'node:assert/strict';
+import {resources} from '@fieldspan/domain';
 import {DENSITY_ROW_PX,readDensity,readVisibleColumns,sortRows,toggleSort,writeDensity,writeVisibleColumns} from './table-prefs';
 import {defaultPaletteActions,filterPaletteActions} from './palette-actions';
 
@@ -55,15 +56,27 @@ test('row selection set supports multi-select for batch bar',()=>{
 test('command palette filters navigate and action commands',()=>{
   const actions=defaultPaletteActions('ADMIN');
   assert.ok(actions.some(a=>a.href==='/approvals'));
+  assert.ok(actions.some(a=>a.href==='/daily-logs'));
+  assert.ok(actions.some(a=>a.href==='/daily-logs/new'));
   assert.ok(actions.some(a=>a.group==='Create'));
   const filtered=filterPaletteActions(actions,'approv');
   assert.ok(filtered.length>=1);
   const worker=defaultPaletteActions('WORKER');
   assert.equal(worker.some(a=>a.href==='/approvals'),false);
+  assert.ok(worker.some(a=>a.href==='/daily-logs/new'));
 });
 
 test('unified approvals destinations are available to managers via palette',()=>{
   const actions=defaultPaletteActions('MANAGER');
   assert.ok(actions.some(a=>a.id==='nav-approvals'));
   assert.ok(actions.some(a=>a.id==='approve-queue'));
+});
+
+test('daily logs DataTable columns include Author for Columns selector',()=>{
+  const cols=resources['daily-logs'].columns;
+  assert.ok(cols.includes('authorName'));
+  assert.ok(cols.includes('workDate'));
+  const all=cols.slice();
+  writeVisibleColumns('daily-logs',all);
+  assert.ok(readVisibleColumns('daily-logs',all).includes('authorName'));
 });

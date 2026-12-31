@@ -2,7 +2,7 @@
 import {useState,useEffect,type FormEvent} from 'react';
 import Link from 'next/link';
 import {usePathname,useRouter} from 'next/navigation';
-import {LayoutDashboard,Building2,Users,Clock3,ClipboardList,Boxes,ShoppingCart,ShieldCheck,TrendingUp,FolderOpen,Wallet,Settings,LogOut,Menu,X,ChevronDown,ChevronRight,CheckCircle2,PanelLeftClose,BarChart3,KeyRound,Search} from 'lucide-react';
+import {LayoutDashboard,Building2,Users,Clock3,ClipboardList,Boxes,ShoppingCart,ShieldCheck,TrendingUp,FolderOpen,Wallet,Settings,LogOut,Menu,X,ChevronDown,ChevronRight,CheckCircle2,PanelLeftClose,BarChart3,KeyRound,Search,NotebookPen} from 'lucide-react';
 import {isResource,resources,human} from '@fieldspan/domain';
 import {api,post,message,ApiError,type Actor} from './api';
 import {Logo,Button,Loading,ErrorBox,Empty} from './ui';
@@ -35,6 +35,7 @@ const nav:NavItem[]=[
  {label:'Materials',labelKey:'nav.materials',path:'/materials',icon:Boxes,roles:managers,children:[{label:'Trade codes & rates',labelKey:'nav.rates',path:'/rates'},{label:'Material usage',labelKey:'nav.materialUsage',path:'/material-usage'}]},
  {label:'Procurement',labelKey:'nav.procurement',path:'/purchase-orders',icon:ShoppingCart,roles:managers,children:[{label:'Suppliers',labelKey:'nav.suppliers',path:'/suppliers'}]},
  {label:'Safety & JHA',labelKey:'nav.safety',path:'/safety',icon:ShieldCheck,children:[{label:'Incidents',labelKey:'nav.incidents',path:'/incidents',roles:managers}]},
+ {label:'Daily logs',labelKey:'nav.dailyLogs',path:'/daily-logs',icon:NotebookPen},
  {label:'Progress',labelKey:'nav.progress',path:'/progress',icon:TrendingUp,roles:managers},
  {label:'Financials',labelKey:'nav.financials',path:'/finance',icon:Wallet,roles:managers},
  {label:'Documents',labelKey:'nav.documents',path:'/documents',icon:FolderOpen},
@@ -53,7 +54,7 @@ function crumbFor(path:string,t:(k:string)=>string):{href?:string;label:string}[
   'material-usage':'nav.materialUsage','purchase-orders':'nav.procurement',suppliers:'nav.suppliers',safety:'nav.safety',incidents:'nav.incidents',
   progress:'nav.progress',finance:'nav.financials',documents:'nav.documents',insights:'nav.insights',settings:'nav.settings',users:'nav.users',
   audit:'nav.audit',schedule:'nav.schedule',locations:'nav.locations',clients:'nav.clients',crews:'nav.crews',assignments:'nav.assignments',
-  qualifications:'nav.qualifications',
+  qualifications:'nav.qualifications','daily-logs':'nav.dailyLogs',
  };
  if(root==='approvals'){crumbs.push({href:'/timesheets',label:t('nav.timesheets')},{label:t('nav.approvals')});return crumbs;}
  if(map[root]){
@@ -207,7 +208,7 @@ export function Fieldspan(){
    else if(root==='calendar')page=<CalendarPage/>;
    else if(root==='schedule')page=<SchedulePage/>;
    else if(root==='board')page=<RecordList key="board" resource="tasks" actor={actor} defaultBoard/>;
-   else if(isResource(root)&&(manager||resources[root].worker||root==='workers'))page=parts[1]?<RecordEditor key={path} resource={root} id={parts[1]==='new'?null:parts[1]} actor={actor}/>:<RecordList key={root} resource={root} actor={actor}/>;
+   else if(isResource(root)&&(manager||resources[root].worker||root==='workers'||root==='daily-logs'))page=parts[1]?<RecordEditor key={path} resource={root} id={parts[1]==='new'?null:parts[1]} actor={actor}/>:<RecordList key={root} resource={root} actor={actor}/>;
    else if(root)page=<Empty title="Page not found" description="This page does not exist." action={<Button asChild variant="outline"><Link href="/">Back to Overview</Link></Button>}/>;
    else page=<Empty title="Page unavailable" description="This page is not available to your account."/>;
    return <Shell actor={actor} onLogout={logout}><ErrorBox error={error}/>{page}</Shell>;

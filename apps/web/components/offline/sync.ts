@@ -43,6 +43,22 @@ export async function flushOutbox(){
             const doc=await api('/records/documents',{method:'POST',body:JSON.stringify({data:{projectId:item.payload.projectId,workerId:item.payload.workerId,name:'JHA photo '+item.payload.workDate,kind:'Photo'}}),headers:{'Idempotency-Key':item.id+'-photo'}});
             const base64=await blobToBase64(item.attachment.blob);
             await api('/records/documents/'+doc.id+'/attachment',{method:'POST',body:JSON.stringify({fileName:item.attachment.fileName,mimeType:item.attachment.mimeType,base64,version:doc.version})});
+          }else if(item.attachment&&item.resource==='daily-logs'){
+            const raw=item.attachment.blob;
+            const blob=raw instanceof Blob?raw:new Blob([raw as BlobPart],{type:item.attachment.mimeType||'image/jpeg'});
+            const base64=await blobToBase64(blob);
+            const caption=String(item.payload.photoCaption??'');
+            try{
+              await api('/records/daily-logs/'+saved.id+'/photo',{
+                method:'POST',
+                body:JSON.stringify({fileName:item.attachment.fileName||'photo.jpg',mimeType:item.attachment.mimeType||'image/jpeg',base64,version:saved.version,caption}),
+                headers:{'Idempotency-Key':item.id+'-photo'},
+              });
+            }catch{
+              // Fallback mirrors JHA: companion document evidence when direct attach races version.
+              const doc=await api('/records/documents',{method:'POST',body:JSON.stringify({data:{projectId:item.payload.projectId,workerId:item.payload.workerId,name:'Daily log photo '+item.payload.workDate+(caption?': '+caption:''),kind:'Photo',notes:caption||null}}),headers:{'Idempotency-Key':item.id+'-photo-doc'}});
+              await api('/records/documents/'+doc.id+'/attachment',{method:'POST',body:JSON.stringify({fileName:item.attachment.fileName||'photo.jpg',mimeType:item.attachment.mimeType||'image/jpeg',base64,version:doc.version})});
+            }
           }
           await removeOutbox(item.id);
         }else if(item.op==='update'){
@@ -76,7 +92,7 @@ export async function flushOutbox(){
   }
 }
 
-export async function queueCreate(resource:'timesheets'|'safety',payload:Record<string,unknown>,attachment?:OutboxItem['attachment']){
+export async function queueCreate(resource:'timesheets'|'safety'|'daily-logs',payload:Record<string,unknown>,attachment?:OutboxItem['attachment']){
   const item=await enqueueOutbox({id:crypto.randomUUID(),resource,op:'create',payload,attachment});
   void flushOutbox();
   return item;

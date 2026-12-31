@@ -7,10 +7,11 @@ import {Db} from './db';
 import {IdempotencyBusyError,withIdempotencyClaim} from './idempotency';
 import {SessionGuard,type Actor,type AuthedRequest} from './security';
 import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} from './workflow';
+import {assertMutableStatus,buildDailyLogPdf,fetchOpenMeteoWeather,labourFromTimesheets,requireCloseSignature,requireReopenNote,type LabourEntry} from './daily-log';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
- clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document',
+ clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document','daily-logs':'dailyLog',
 } as const;
 type Tx=Prisma.TransactionClient;
 type Row=Record<string,any> & {id:string;orgId:string;version:number}; // Dynamic delegate selected exclusively from the typed whitelist.
@@ -24,6 +25,7 @@ const select=(key:ResourceKey)=>{
  if(key==='purchase-orders')result.poNumber=true;
  if(key==='safety')result.signedAt=true;
  if(key==='documents')Object.assign(result,{fileName:true,mimeType:true});
+ if(key==='daily-logs')Object.assign(result,{labourSnapshot:true,photos:true,closedAt:true,closedBy:true,workerId:true});
  return result;
 };
 const version=z.number().int().positive();
@@ -66,8 +68,12 @@ export class RecordService{
  /** Sync field checks before claiming an idempotency key (avoids 500s on concurrent invalid payloads). */
  assertCreateInput(key:ResourceKey,a:Actor,body:unknown){
   const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
-  if(a.role==='WORKER'&&resources[key].worker!=='create')throw denied();
-  const raw={...parsed.data};if(a.role==='WORKER'){if(!a.workerId)throw denied();raw.workerId=a.workerId;}
+  if(a.role==='WORKER'&&!(resources[key].worker==='create'||resources[key].worker==='project'))throw denied();
+  const raw={...parsed.data};
+  if(a.role==='WORKER'){
+   if(!a.workerId)throw denied();
+   if(key!=='daily-logs')raw.workerId=a.workerId;
+  }
   const data=validateFields(key,raw);
   if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
   return data;
@@ -78,7 +84,7 @@ export class RecordService{
   return parsed;
  }
  assertTransitionInput(body:unknown){
-  return z.object({status:z.string().max(40),version,note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional()}).strict().parse(body);
+  return z.object({status:z.string().max(40),version,note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional(),supervisorSignature:z.string().trim().max(240).optional()}).strict().parse(body);
  }
  private async projectIds(tx:Tx,a:Actor){
   if(!a.workerId)return [];
@@ -95,26 +101,40 @@ export class RecordService{
   if(key==='locations')return {...org,projectId:{in:ids}};
   if(key==='qualifications')return {...org,workerId:a.workerId};
   if(key==='assignments')return {...org,workerId:a.workerId};
+  if(key==='daily-logs'||resources[key].worker==='project')return {...org,projectId:{in:ids}};
   if(resources[key].worker==='own'||resources[key].worker==='create')return {...org,workerId:a.workerId,projectId:{in:ids}};
   throw denied();
+ }
+ private async withAuthorNames(items:Row[]):Promise<Row[]>{
+  const ids=[...new Set(items.map(i=>typeof i.createdBy==='string'?i.createdBy:null).filter((id):id is string=>!!id))];
+  if(!ids.length)return items.map(i=>({...i,authorName:null}));
+  const users=await this.db.user.findMany({where:{id:{in:ids}},select:{id:true,name:true,email:true}});
+  const byId=new Map(users.map(u=>[u.id,u.name||u.email||null]));
+  return items.map(i=>({...i,authorName:typeof i.createdBy==='string'?byId.get(i.createdBy)??null:null}));
  }
  async list(key:ResourceKey,a:Actor,offset=0,limit=100){
   const where=await this.scope(this.db,key,a);
   const delegate=model(this.db,key);
   const [items,total]=await Promise.all([delegate.findMany({where,select:select(key),orderBy:{createdAt:'desc'},skip:offset,take:limit}),delegate.count({where})]);
   if(a.role==='WORKER'&&key==='projects')for(const item of items)delete item.contractValue;
+  if(key==='daily-logs')return {items:await this.withAuthorNames(items as Row[]),total,offset,limit};
   return {items,total,offset,limit};
  }
  async one(tx:Tx,key:ResourceKey,a:Actor,id:string){
   const row=await model(tx,key).findFirst({where:{...await this.scope(tx,key,a),id},select:select(key)});
-  if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;return row;
+  if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;
+  if(key==='daily-logs'){
+   const [enriched]=await this.withAuthorNames([row as Row]);
+   return enriched;
+  }
+  return row;
  }
  async get(key:ResourceKey,a:Actor,id:string){return this.one(this.db,key,a,id);}
  async formOptions(key:ResourceKey,a:Actor){
   const values:Record<string,{id:string;label:string}[]>={};
   await Promise.all(resources[key].fields.filter(f=>f.ref).map(async f=>{
    try{const rows=await this.list(f.ref!,a,0,200);
-    values[f.key]=rows.items.map(row=>({id:row.id,label:String(row.name??row.code??row.activity??row.id)}));
+    values[f.key]=rows.items.map(row=>({id:row.id,label:String(row.name??row.code??row.activity??(row.workDate?String(row.workDate)+' · '+String(row.projectId??'').slice(0,8):row.id))}));
    }catch(e){if(!(e instanceof ForbiddenException))throw e;values[f.key]=[];}
   }));return values;
  }
@@ -148,6 +168,27 @@ export class RecordService{
   if(['tasks','progress'].includes(key)&&n(data.completedQty)>n(data.targetQty))throw new BadRequestException('Completed quantity exceeds target.');
   if(key==='purchase-orders'&&n(data.receivedQty)>n(data.quantity))throw new BadRequestException('Received quantity exceeds order quantity.');
  }
+ private async pullLabour(tx:Tx,orgId:string,projectId:string,workDate:string):Promise<LabourEntry[]>{
+  const rows=await tx.timesheet.findMany({
+   where:{orgId,projectId,workDate,status:{in:['SUBMITTED','APPROVED']}},
+   select:{id:true,workerId:true,hours:true,quantity:true,payMode:true,status:true,worker:{select:{name:true,trade:true}}},
+   orderBy:{createdAt:'asc'},
+  });
+  return labourFromTimesheets(rows);
+ }
+ private async maybeWeather(tx:Tx,a:Actor,data:Record<string,any>){
+  if(data.weatherSource!=='OPEN_METEO'||!data.projectId)return data;
+  const project=await tx.project.findUnique({where:{id_orgId:{id:data.projectId,orgId:a.orgId}},select:{city:true,province:true}});
+  if(!project)return data;
+  const wx=await fetchOpenMeteoWeather(project.city,project.province);
+  if(wx.ok){
+   data.weatherSummary=wx.summary;
+   data.weatherTempC=wx.tempC;
+   data.weatherNotes=data.weatherNotes||wx.notes;
+  }
+  // On failure keep manual fields; do not block create/update.
+  return data;
+ }
  private async derived(tx:Tx,key:ResourceKey,a:Actor,input:Record<string,any>,old?:Row){
   const data={...input};const all={...old,...data};
   if(key==='timesheets'){
@@ -171,26 +212,46 @@ export class RecordService{
    if(n(all.quantity)<=0)throw new BadRequestException('Quantity must be greater than zero.');
    data.amountCents=calculateCents(n(all.quantity),n(all.unitCost));
   }
+  if(key==='daily-logs'){
+   if(data.weatherTempC===''||data.weatherTempC===undefined)data.weatherTempC=null;
+   if(data.occurrenceCategory==='NONE'){/* keep */}
+   const projectId=String(all.projectId);const workDate=String(all.workDate);
+   data.labourSnapshot=await this.pullLabour(tx,a.orgId,projectId,workDate);
+   if(a.role==='WORKER'&&a.workerId)data.workerId=a.workerId;
+   await this.maybeWeather(tx,a,data);
+  }
   return data;
  }
  async create(key:ResourceKey,a:Actor,body:unknown){
   const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
-  if(a.role==='WORKER'&&resources[key].worker!=='create')throw denied();
-  const raw={...parsed.data};if(a.role==='WORKER'){if(!a.workerId)throw denied();raw.workerId=a.workerId;}
+  if(a.role==='WORKER'&&!(resources[key].worker==='create'||resources[key].worker==='project'))throw denied();
+  const raw={...parsed.data};
+  if(a.role==='WORKER'){
+   if(!a.workerId)throw denied();
+   if(key!=='daily-logs')raw.workerId=a.workerId;
+  }
   const data=validateFields(key,raw);
   if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
-  return this.db.$transaction(async tx=>{
-   await this.validateRelations(tx,key,a,data);
-   const resolved=await this.derived(tx,key,a,data);
-   if(key==='purchase-orders'){
-    const last=await tx.purchaseOrder.findFirst({where:{orgId:a.orgId},orderBy:{poNumber:'desc'},select:{poNumber:true}});
-    resolved.poNumber=(last?.poNumber??0)+1;
+  try{
+   return await this.db.$transaction(async tx=>{
+    await this.validateRelations(tx,key,a,data);
+    const resolved=await this.derived(tx,key,a,data);
+    if(key==='purchase-orders'){
+     const last=await tx.purchaseOrder.findFirst({where:{orgId:a.orgId},orderBy:{poNumber:'desc'},select:{poNumber:true}});
+     resolved.poNumber=(last?.poNumber??0)+1;
+    }
+    if(key==='daily-logs'&&!resolved.photos)resolved.photos=[];
+    const row=await model(tx,key).create({data:{...resolved,orgId:a.orgId,createdBy:a.id},select:select(key)});
+    await this.audit(tx,a,key,row.id,'CREATE');
+    await this.workflowEvent(tx,a,key,row.id,'CREATE',null,String(row.status??'DRAFT'),null);
+    return row;
+   });
+  }catch(e){
+   if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='daily-logs'){
+    throw new ConflictException('A daily log already exists for this project and date.');
    }
-   const row=await model(tx,key).create({data:{...resolved,orgId:a.orgId,createdBy:a.id},select:select(key)});
-   await this.audit(tx,a,key,row.id,'CREATE');
-   await this.workflowEvent(tx,a,key,row.id,'CREATE',null,String(row.status??'DRAFT'),null);
-   return row;
-  });
+   throw e;
+  }
  }
  async update(key:ResourceKey,a:Actor,id:string,body:unknown){
   const parsed=fieldInput.parse(body);if(!parsed.version)throw new BadRequestException('Record version is required.');
@@ -200,8 +261,13 @@ export class RecordService{
    if(old.version!==parsed.version)throw new ConflictException('This record was edited elsewhere. Refresh and try again.');
    if(key==='purchase-orders'&&('receivedQty'in data)&&n(data.receivedQty)!==n(old.receivedQty))throw new BadRequestException('Use the receive delivery action.');
    if(['timesheets','safety','purchase-orders'].includes(key)&&!['DRAFT','RETURNED'].includes(old.status))throw new ConflictException('Submitted or approved records are locked.');
+   if(key==='daily-logs'){
+    const lock=assertMutableStatus(String(old.status));
+    if(lock&&!['DRAFT','RETURNED'].includes(String(old.status)))throw new ConflictException(lock);
+    if(!['DRAFT','RETURNED'].includes(String(old.status)))throw new ConflictException('Submitted, approved or closed daily logs are locked.');
+   }
    if(a.role==='WORKER'){
-    if(resources[key].worker==='create'){delete data.workerId;if(key==='timesheets')delete data.rate;}
+    if(resources[key].worker==='create'||resources[key].worker==='project'){delete data.workerId;if(key==='timesheets')delete data.rate;}
     else if(['tasks','work-orders'].includes(key)){
      if(!['OPEN','IN_PROGRESS'].includes(old.status)||Object.keys(data).some(f=>!['notes','completedQty'].includes(f)))throw denied();
     }else throw denied();
@@ -214,12 +280,20 @@ export class RecordService{
   });
  }
  async transition(key:ResourceKey,a:Actor,id:string,body:unknown){
-  const p=z.object({status:z.string().max(40),version,note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional()}).strict().parse(body);
+  const p=z.object({status:z.string().max(40),version,note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional(),supervisorSignature:z.string().trim().max(240).optional()}).strict().parse(body);
   return this.db.$transaction(async tx=>{
    const old=await this.one(tx,key,a,id);
    if(old.version!==p.version)throw new ConflictException('Record changed. Refresh and try again.');
-   if(!mayTransition(key,old.status,p.status,a.role))throw new ConflictException('This status change is not available.');
+   if(!mayTransition(key,old.status,p.status,a.role)){
+    if(a.role==='WORKER')throw denied();
+    throw new ConflictException('This status change is not available.');
+   }
    const noteErr=requireReturnNote(p.status,p.note);if(noteErr)throw new BadRequestException(noteErr);
+   if(key==='daily-logs'){
+    const reopenErr=requireReopenNote(String(old.status),p.status,p.note);if(reopenErr)throw new BadRequestException(reopenErr);
+    const sig=p.supervisorSignature??old.supervisorSignature;
+    const closeErr=requireCloseSignature(p.status,sig);if(closeErr)throw new BadRequestException(closeErr);
+   }
    const preserved=nextDecisionNote(old.decisionNote,p.note,p.status);
    const update:Record<string,any>={status:p.status,version:{increment:1}};
    if(preserved!==undefined)update.decisionNote=preserved;
@@ -232,6 +306,15 @@ export class RecordService{
     if(a.role==='WORKER'&&a.workerId!==old.workerId)throw denied();
     update.signedAt=new Date();
    }
+   if(key==='daily-logs'&&p.status==='CLOSED'){
+    if(a.role==='WORKER')throw denied();
+    update.supervisorSignature=String(p.supervisorSignature??old.supervisorSignature).trim();
+    update.closedAt=new Date();update.closedBy=a.id;
+   }
+   if(key==='daily-logs'&&old.status==='CLOSED'&&p.status==='DRAFT'){
+    if(a.role==='WORKER')throw denied();
+    update.closedAt=null;update.closedBy=null;update.supervisorSignature=null;
+   }
    if(key==='purchase-orders'&&['PART_RECEIVED','RECEIVED'].includes(p.status)){
     if(p.receivedQty===undefined||p.receivedQty<=n(old.receivedQty)||p.receivedQty>n(old.quantity))throw new BadRequestException('Enter a valid cumulative received quantity.');
     if((p.status==='RECEIVED')!==(p.receivedQty===n(old.quantity)))throw new BadRequestException('Receiving status must match the ordered quantity.');
@@ -241,18 +324,19 @@ export class RecordService{
    const changed=await model(tx,key).updateMany({where:{id,orgId:a.orgId,version:old.version},data:update});
    if(changed.count!==1)throw new ConflictException('Record changed. Refresh and try again.');
    const note=typeof p.note==='string'?p.note.trim():'';
-   await this.audit(tx,a,key,id,'TRANSITION',{from:old.status,to:p.status,note});
-   await this.workflowEvent(tx,a,key,id,'TRANSITION',String(old.status),p.status,note||null);
+   const action=key==='daily-logs'&&old.status==='CLOSED'&&p.status==='DRAFT'?'REOPEN':'TRANSITION';
+   await this.audit(tx,a,key,id,action,{from:old.status,to:p.status,note});
+   await this.workflowEvent(tx,a,key,id,action,String(old.status),p.status,note||null);
    return this.one(tx,key,a,id);
   });
  }
  async batchTransition(key:ResourceKey,a:Actor,body:unknown){
   if(a.role==='WORKER')throw denied();
-  const parsed=z.object({items:z.array(z.object({id:z.string().min(1).max(100),version,status:z.string().max(40),note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional()}).strict()).min(1).max(50)}).strict().parse(body);
+  const parsed=z.object({items:z.array(z.object({id:z.string().min(1).max(100),version,status:z.string().max(40),note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional(),supervisorSignature:z.string().trim().max(240).optional()}).strict()).min(1).max(50)}).strict().parse(body);
   const results=[];
   for(const item of parsed.items as BatchItemInput[]){
    try{
-    const row=await this.transition(key,a,item.id,{status:item.status,version:item.version,note:item.note,receivedQty:item.receivedQty});
+    const row=await this.transition(key,a,item.id,{status:item.status,version:item.version,note:item.note,receivedQty:item.receivedQty,supervisorSignature:(item as any).supervisorSignature});
     results.push({id:item.id,ok:true,from:undefined,to:row.status});
    }catch(e){
     const msg=e instanceof HttpException?((typeof e.getResponse()==='string'?e.getResponse():(e.getResponse() as any)?.message)||e.message):e instanceof Error?e.message:'Failed';
@@ -260,6 +344,84 @@ export class RecordService{
    }
   }
   return summarizeBatch(results);
+ }
+ async refreshLabour(a:Actor,id:string){
+  return this.db.$transaction(async tx=>{
+   const old=await this.one(tx,'daily-logs',a,id);
+   if(!['DRAFT','RETURNED'].includes(String(old.status)))throw new ConflictException('Only draft or returned daily logs can refresh labour.');
+   const labourSnapshot=await this.pullLabour(tx,a.orgId,String(old.projectId),String(old.workDate));
+   const changed=await tx.dailyLog.updateMany({where:{id,orgId:a.orgId,version:old.version},data:{labourSnapshot:labourSnapshot as Prisma.InputJsonValue,version:{increment:1}}});
+   if(changed.count!==1)throw new ConflictException('Record changed. Refresh and try again.');
+   await this.audit(tx,a,'daily-logs',id,'REFRESH_LABOUR');
+   return this.one(tx,'daily-logs',a,id);
+  });
+ }
+ async weatherPreview(a:Actor,projectId:string){
+  if(a.role==='WORKER'){
+   const ids=await this.projectIds(this.db,a);
+   if(!ids.includes(projectId))throw denied();
+  }
+  const project=await this.db.project.findFirst({where:{id:projectId,orgId:a.orgId},select:{city:true,province:true,name:true}});
+  if(!project)throw new NotFoundException('Project not found.');
+  return fetchOpenMeteoWeather(project.city,project.province);
+ }
+ async pdf(a:Actor,id:string,res:Response){
+  const row=await this.one(this.db,'daily-logs',a,id);
+  const project=await this.db.project.findUnique({where:{id_orgId:{id:String(row.projectId),orgId:a.orgId}},select:{name:true,code:true}});
+  const location=row.locationId?await this.db.location.findUnique({where:{id_orgId:{id:String(row.locationId),orgId:a.orgId}},select:{name:true}}):null;
+  const author=await this.db.user.findUnique({where:{id:String(row.createdBy)},select:{name:true,email:true}});
+  const labour=Array.isArray(row.labourSnapshot)?row.labourSnapshot as LabourEntry[]:[];
+  const photos=Array.isArray(row.photos)?row.photos as {caption?:string;fileName?:string}[]:[];
+  const pdf=await buildDailyLogPdf({
+   id:row.id,
+   workDate:String(row.workDate),
+   projectName:project?.name??'Project',
+   projectCode:project?.code??'',
+   locationName:location?.name,
+   status:String(row.status),
+   weatherSource:String(row.weatherSource??'NONE'),
+   weatherSummary:row.weatherSummary,
+   weatherTempC:row.weatherTempC==null?null:Number(row.weatherTempC),
+   weatherNotes:row.weatherNotes,
+   labour,
+   labourNotes:row.labourNotes,
+   activities:row.activities,
+   equipmentReceived:row.equipmentReceived,
+   materialsReceived:row.materialsReceived,
+   occurrences:row.occurrences,
+   occurrenceCategory:row.occurrenceCategory,
+   occurrenceImpact:row.occurrenceImpact,
+   visitors:row.visitors,
+   photos,
+   supervisorSignature:row.supervisorSignature,
+   closedAt:row.closedAt?new Date(row.closedAt).toISOString():null,
+   authorName:author?.name??author?.email??null,
+  });
+  await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'daily-logs',recordId:id,action:'EXPORT_PDF'}});
+  res.setHeader('Content-Type','application/pdf');
+  res.setHeader('Content-Disposition',`attachment; filename="daily-log-${row.workDate}.pdf"`);
+  res.send(pdf);
+ }
+ async attachPhoto(a:Actor,id:string,body:unknown){
+  const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp']),base64:z.string().max(7_000_000),version,caption:z.string().trim().max(240).optional()}).strict().parse(body);
+  const bytes=Buffer.from(p.base64,'base64');
+  const valid=p.mimeType==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):p.mimeType==='image/jpeg'?bytes[0]===255&&bytes[1]===216:bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
+  if(!valid||bytes.length>5*1024*1024)throw new BadRequestException('Choose a valid JPEG, PNG or WebP file, up to 5 MB.');
+  return this.db.$transaction(async tx=>{
+   const old=await this.one(tx,'daily-logs',a,id);
+   if(old.version!==p.version)throw new ConflictException('Record changed.');
+   if(!['DRAFT','RETURNED'].includes(String(old.status)))throw new ConflictException('Photos can only be added to draft or returned daily logs.');
+   const caption=p.caption??old.photoCaption??'';
+   const doc=await tx.document.create({
+    data:{orgId:a.orgId,createdBy:a.id,projectId:String(old.projectId),workerId:old.workerId??a.workerId??null,name:'Daily log photo '+old.workDate+(caption?': '+caption:''),kind:'Photo',fileName:p.fileName.replace(/[^\w. -]/g,'_'),mimeType:p.mimeType,attachment:new Uint8Array(bytes),notes:caption||null},
+    select:{id:true,fileName:true},
+   });
+   const photos=[...(Array.isArray(old.photos)?old.photos as object[]:[]),{documentId:doc.id,fileName:doc.fileName,caption}];
+   const changed=await tx.dailyLog.updateMany({where:{id,orgId:a.orgId,version:old.version},data:{photos:photos as Prisma.InputJsonValue,photoCaption:caption||null,version:{increment:1}}});
+   if(changed.count!==1)throw new ConflictException('Record changed.');
+   await this.audit(tx,a,'daily-logs',id,'PHOTO',{documentId:doc.id});
+   return this.one(tx,'daily-logs',a,id);
+  });
  }
  async upload(a:Actor,id:string,body:unknown){
   const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version}).strict().parse(body);
@@ -285,11 +447,16 @@ function keyOf(key:string){if(!isResource(key))throw new NotFoundException('Reso
 @Controller('records') @UseGuards(SessionGuard)
 export class RecordController{
  constructor(@Inject(RecordService)private service:RecordService){}
+ @Get('daily-logs/weather') weather(@Req()r:AuthedRequest,@Query('projectId')projectId:string){
+  if(!projectId)throw new BadRequestException('projectId is required.');
+  return this.service.weatherPreview(r.actor,projectId);
+ }
  @Get(':resource') list(@Req()r:AuthedRequest,@Param('resource')k:string,@Query('offset')offset='0',@Query('limit')limit='100'){
   return this.service.list(keyOf(k),r.actor,z.coerce.number().int().min(0).max(100000).parse(offset),z.coerce.number().int().min(1).max(200).parse(limit));
  }
  @Get(':resource/options') options(@Req()r:AuthedRequest,@Param('resource')k:string){return this.service.formOptions(keyOf(k),r.actor);}
  @Get(':resource/:id/history') history(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.history(keyOf(k),r.actor,id);}
+ @Get('daily-logs/:id/pdf') pdf(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.pdf(r.actor,id,res);}
  @Get(':resource/:id') one(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.get(keyOf(k),r.actor,id);}
  @Post(':resource') async create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertCreateInput(key,r.actor,body);
@@ -305,6 +472,10 @@ export class RecordController{
  @Post(':resource/:id/transition') async transition(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertTransitionInput(body);
   return this.service.withIdempotency(r,'POST','/records/'+k+'/'+id+'/transition',async()=>this.service.transition(key,r.actor,id,body));
+ }
+ @Post('daily-logs/:id/refresh-labour') refreshLabour(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.refreshLabour(r.actor,id);}
+ @Post('daily-logs/:id/photo') async photo(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){
+  return this.service.withIdempotency(r,'POST','/records/daily-logs/'+id+'/photo',async()=>this.service.attachPhoto(r.actor,id,body));
  }
  @Post('documents/:id/attachment') upload(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){return this.service.upload(r.actor,id,body);}
  @Get('documents/:id/attachment') download(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.download(r.actor,id,res);}
