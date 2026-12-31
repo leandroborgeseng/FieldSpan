@@ -3,7 +3,7 @@ import {z} from 'zod';
 import type {Response} from 'express';
 import {dollarsToCents,provinces} from '@fieldspan/domain';
 import {Db} from './db';
-import {committedPoCents,receivedPoCents} from './job-costing';
+import {alertFor,committedPoCents,receivedPoCents,type JobCostAlert} from './job-costing';
 import {hashPassword,requireAdmin,requireManager,SessionGuard,type AuthedRequest} from './security';
 const userSelect={id:true,email:true,name:true,role:true,active:true,workerId:true,createdAt:true} as const;
 const date=(v:Date)=>v.toISOString().slice(0,10);
@@ -52,9 +52,11 @@ export class WorkspaceController{
    const committedCents=sum(orders.filter(x=>x.projectId===p.id&&['APPROVED','ORDERED','PART_RECEIVED','RECEIVED'].includes(x.status)));
    const actualCents=labourCents+materialCents;
    const hasBudget=budgetedCents>0;
-   let jobCostAlert:'OK'|'WARN'|'OVER'|'NONE'='NONE';
-   if(!worker&&hasBudget){
-    // Per-code alert (same thresholds as job costing panel): OVER if actual+committed > revised.
+   let jobCostAlert:JobCostAlert|'NONE'='NONE';
+   if(!worker&&!hasBudget){
+    jobCostAlert='NO_BUDGET';
+   }else if(!worker&&hasBudget){
+    // Per-code alert — same basis-point thresholds as the job costing panel.
     const byCode=new Map<string,{budgeted:number;co:number;actual:number;committed:number}>();
     for(const c of projectCodes)byCode.set(c.id,{budgeted:Number(c.budgetedCents??0),co:0,actual:0,committed:0});
     const bump=(id:string|null|undefined,field:'actual'|'committed'|'co',n:number)=>{
@@ -73,17 +75,17 @@ export class WorkspaceController{
      const lines=Array.isArray(co.lines)?co.lines as {costCodeId?:string|null;costCents?:number}[]:[];
      for(const line of lines)bump(line.costCodeId,'co',Number(line.costCents??0));
     }
-    let worst:'OK'|'WARN'|'OVER'='OK';
+    let worst:JobCostAlert='OK';
     for(const row of byCode.values()){
-     const revised=row.budgeted+row.co;
-     const used=row.actual+row.committed;
-     if(revised>0&&used>revised)worst='OVER';
-     else if(worst!=='OVER'&&revised>0&&used*100>=revised*90)worst='WARN';
+     const a=alertFor(row.actual,row.committed,row.budgeted+row.co);
+     if(a==='OVER')worst='OVER';
+     else if(worst!=='OVER'&&a==='WARN')worst='WARN';
     }
     const used=actualCents+committedCents;
     const revisedTotal=budgetedCents+approvedCosFull.filter(x=>x.projectId===p.id).reduce((n,x)=>n+Number(x.costTotalCents??0),0);
-    if(worst==='OK'&&revisedTotal>0&&used>revisedTotal)worst='OVER';
-    else if(worst==='OK'&&revisedTotal>0&&used*100>=revisedTotal*90)worst='WARN';
+    const totalAlert=alertFor(used,0,revisedTotal);
+    if(worst!=='OVER'&&totalAlert==='OVER')worst='OVER';
+    else if(worst==='OK'&&totalAlert==='WARN')worst='WARN';
     jobCostAlert=worst;
    }
    return {...p,contractValue:worker?undefined:p.contractValue,revisedContractCents:worker?undefined:dollarsToCents(Number(p.contractValue))+approvedCoCents,percentage,hasProgress:items.length>0,labourCents,materialCents,committedCents,budgetedCents:worker?undefined:budgetedCents,actualCents:worker?undefined:actualCents,jobCostAlert:worker?undefined:jobCostAlert,hasBudget:worker?undefined:hasBudget};
@@ -93,7 +95,7 @@ export class WorkspaceController{
   const daily=Array.from({length:7},(_,i)=>{const d=new Date(weekStart);d.setUTCDate(d.getUTCDate()+i);const day=date(d);return {day,cents:sum(approved.filter(x=>x.workDate===day))};});
   const changeOrdersPending=changeOrders.filter(t=>t.status==='SUBMITTED').length;
   const changeOrdersApprovedCents=changeOrders.filter(t=>t.status==='APPROVED').reduce((n,x)=>n+Number(x.priceTotalCents??0),0);
-  const jobCostOverruns=summary.filter(p=>p.jobCostAlert==='OVER'||p.jobCostAlert==='WARN').length;
+  const jobCostOverruns=summary.filter(p=>p.jobCostAlert==='OVER'||p.jobCostAlert==='WARN').length; // NO_BUDGET excluded
   const portfolioBudgetedCents=summary.reduce((n,p)=>n+Number(p.budgetedCents??0),0);
   const portfolioActualCents=summary.reduce((n,p)=>n+Number(p.actualCents??0),0);
   return {today,since,worker,projectCount:projects.filter(x=>x.status==='ACTIVE').length,workers,approvedCents:sum(approved),hours:timesheets.reduce((v,t)=>v+Number(t.hours),0),pending:timesheets.filter(t=>t.status==='SUBMITTED').length,ordersPending:orders.filter(t=>t.status==='SUBMITTED').length,changeOrdersPending,changeOrdersApprovedCents,jobCostOverruns,portfolioBudgetedCents,portfolioActualCents,safetySigned:safety.filter(s=>s.signedAt).length,openTasks:activeTasks.length,overdue:activeTasks.filter(t=>t.dueDate<today).length,projects:summary,tasks:activeTasks.slice(0,8),daily};

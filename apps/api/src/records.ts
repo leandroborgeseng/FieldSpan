@@ -1,4 +1,4 @@
-import {BadRequestException,Body,ConflictException,Controller,ForbiddenException,Get,HttpException,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
+import {BadRequestException,Body,ConflictException,Controller,Delete,ForbiddenException,Get,HttpException,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import type {Response} from 'express';
@@ -9,7 +9,7 @@ import {SessionGuard,type Actor,type AuthedRequest} from './security';
 import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} from './workflow';
 import {assertMutableStatus,buildDailyLogPdf,fetchOpenMeteoWeather,labourFromTimesheets,requireCloseSignature,requireReopenNote,type LabourEntry} from './daily-log';
 import {allocateNextCoNumber,assertMutableChangeOrder,buildChangeOrderPdf,formatCoNumber,normalizeLines,requireRejectOrVoidNote,revisedContractCents,summarizeLines,type ChangeOrderLine} from './change-order';
-import {budgetAmountToCents,buildJobCostPanel,committedPoCents,jobCostPanelToCsv,receivedPoCents,type JobCostRowInput} from './job-costing';
+import {budgetAmountToCents,buildJobCostPanel,committedPoCents,costCodeDeleteBlocked,jobCostPanelToCsv,nextPoNumberFromMax,receivedPoCents,type JobCostRowInput} from './job-costing';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
@@ -17,7 +17,7 @@ const models={
 } as const;
 type Tx=Prisma.TransactionClient;
 type Row=Record<string,any> & {id:string;orgId:string;version:number}; // Dynamic delegate selected exclusively from the typed whitelist.
-type Delegate={findMany:(args:any)=>Promise<Row[]>;findFirst:(args:any)=>Promise<Row|null>;count:(args:any)=>Promise<number>;create:(args:any)=>Promise<Row>;updateMany:(args:any)=>Promise<{count:number}>};
+type Delegate={findMany:(args:any)=>Promise<Row[]>;findFirst:(args:any)=>Promise<Row|null>;count:(args:any)=>Promise<number>;create:(args:any)=>Promise<Row>;updateMany:(args:any)=>Promise<{count:number}>;delete:(args:any)=>Promise<Row>};
 const model=(tx:Tx,key:ResourceKey)=>tx[models[key]] as unknown as Delegate;
 const select=(key:ResourceKey)=>{
  const result:Record<string,boolean>={id:true,orgId:true,createdAt:true,updatedAt:true,createdBy:true,version:true};
@@ -305,8 +305,9 @@ export class RecordService{
    }
    const resolved=await this.derived(tx,key,a,data);
    if(key==='purchase-orders'){
-    const last=await tx.purchaseOrder.findFirst({where:{orgId:a.orgId},orderBy:{poNumber:'desc'},select:{poNumber:true}});
-    resolved.poNumber=(last?.poNumber??0)+1;
+    // COALESCE(MAX(poNumber),0)+1 — ignores null poNumber rows (NULLS LAST / aggregate max).
+    const agg=await tx.purchaseOrder.aggregate({where:{orgId:a.orgId},_max:{poNumber:true}});
+    resolved.poNumber=nextPoNumberFromMax(agg._max.poNumber);
    }
    if(key==='daily-logs'&&!resolved.photos)resolved.photos=[];
    if(key==='change-orders'&&lines){
@@ -705,6 +706,35 @@ export class RecordService{
   if(!row?.attachment)throw new NotFoundException('Attachment not found.');
   res.setHeader('Content-Type','application/octet-stream');res.attachment(row.fileName||'attachment');res.send(Buffer.from(row.attachment));
  }
+ /**
+  * Delete a cost code only when unused: no timesheets, material usage, POs,
+  * change-order lines, and no budgeted amount. Otherwise 409 → inactivate.
+  */
+ async remove(key:ResourceKey,a:Actor,id:string){
+  if(key!=='cost-codes')throw new NotFoundException('Cannot DELETE.');
+  if(a.role==='WORKER')throw denied();
+  return this.db.$transaction(async tx=>{
+   const row=await this.one(tx,key,a,id);
+   const budgeted=Number(row.budgetedCents??0);
+   const [ts,po,usage,cos]=await Promise.all([
+    tx.timesheet.count({where:{orgId:a.orgId,costCodeId:id}}),
+    tx.purchaseOrder.count({where:{orgId:a.orgId,costCodeId:id}}),
+    tx.materialUsage.count({where:{orgId:a.orgId,costCodeId:id}}),
+    tx.changeOrder.findMany({where:{orgId:a.orgId,projectId:String(row.projectId)},select:{lines:true}}),
+   ]);
+   const coLines=cos.some(co=>{
+    const lines=Array.isArray(co.lines)?co.lines as {costCodeId?:string|null}[]:[];
+    return lines.some(l=>l&&l.costCodeId===id);
+   });
+   if(costCodeDeleteBlocked({budgetedCents:budgeted,timesheets:ts,purchaseOrders:po,materialUsage:usage,changeOrderLines:coLines})){
+    throw new ConflictException('Cost code is in use (budget, timesheets, purchase orders, material usage or change-order lines). Set status to INACTIVE instead of deleting.');
+   }
+   const removed=await tx.costCode.deleteMany({where:{id,orgId:a.orgId}});
+   if(!removed.count)throw new NotFoundException('Cost code not found.');
+   await this.audit(tx,a,key,id,'DELETE',{code:row.code,projectId:row.projectId});
+   return {ok:true,id};
+  });
+ }
 }
 function keyOf(key:string){if(!isResource(key))throw new NotFoundException('Resource not found.');return key;}
 @Controller('records') @UseGuards(SessionGuard)
@@ -749,4 +779,7 @@ export class RecordController{
  }
  @Post('documents/:id/attachment') upload(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){return this.service.upload(r.actor,id,body);}
  @Get('documents/:id/attachment') download(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.download(r.actor,id,res);}
+ @Delete(':resource/:id') remove(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){
+  return this.service.remove(keyOf(k),r.actor,id);
+ }
 }

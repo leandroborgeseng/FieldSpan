@@ -7,11 +7,17 @@
  * when asOf is on/after start and before end; equals actual when the schedule is
  * complete or actual is zero. Uses calendar days (inclusive of start).
  * Rounding: half-up via @fieldspan/domain divHalfUp / calculateCents (no float).
+ *
+ * Alert thresholds (basis points, before display rounding):
+ *   OVER when usedCents > revisedCents
+ *   WARN when usedCents * 10000 >= revisedCents * 9000  (≥ 90.00%)
+ *   OK otherwise
+ *   NO_BUDGET when revisedCents <= 0 (no variance / overrun messaging)
  */
 
 import {calculateCents,decimalToScaledInt,divHalfUp,dollarsToCents,type CostCategory} from '@fieldspan/domain';
 
-export type JobCostAlert='OK'|'WARN'|'OVER';
+export type JobCostAlert='OK'|'WARN'|'OVER'|'NO_BUDGET';
 
 export type JobCostRowInput={
   costCodeId:string|null;
@@ -26,8 +32,9 @@ export type JobCostRowInput={
 
 export type JobCostRow=JobCostRowInput&{
   revisedCents:number;
-  remainingCents:number;
+  remainingCents:number|null;
   consumedPct:number|null;
+  consumedBp:number|null;
   alert:JobCostAlert;
   projectedFinalCents:number|null;
 };
@@ -51,7 +58,8 @@ export const PROJECTION_METHOD=
 
 export const ROUNDING_RULE='half-up (ties toward +∞ for positive amounts); BigInt fixed-point, no IEEE-754 intermediates';
 
-const WARN_PCT=90;
+/** WARN threshold in basis points (90.00% = 9000 bp). */
+export const WARN_BP=9000;
 
 export function calendarDaysInclusive(from:string,to:string):number{
   const a=Date.parse(from+'T00:00:00Z');
@@ -72,21 +80,29 @@ export function projectBurnProjection(actualCents:number,startDate:string,endDat
   return Number(divHalfUp(BigInt(actualCents)*BigInt(total),BigInt(elapsed)));
 }
 
-export function alertFor(actualCents:number,committedCents:number,revisedCents:number):JobCostAlert{
-  if(revisedCents<=0){
-    if(actualCents+committedCents>0)return 'OVER';
-    return 'OK';
-  }
-  const used=actualCents+committedCents;
-  if(used>revisedCents)return 'OVER';
-  const pct=Number(divHalfUp(BigInt(used)*100n,BigInt(revisedCents)));
-  if(pct>=WARN_PCT)return 'WARN';
-  return 'OK';
+/**
+ * Consumed share in integer basis points (1% = 100 bp), half-up.
+ * Comparison for alerts must use these integers — never a rounded display percent.
+ */
+export function consumedBasisPoints(actualCents:number,committedCents:number,revisedCents:number):number|null{
+  if(revisedCents<=0)return null;
+  const used=BigInt(actualCents+committedCents);
+  return Number(divHalfUp(used*10_000n,BigInt(revisedCents)));
 }
 
+/** Display percent with two decimals derived from basis points (e.g. 8999 bp → 89.99). */
 export function consumedPercent(actualCents:number,committedCents:number,revisedCents:number):number|null{
-  if(revisedCents<=0)return null;
-  return Number(divHalfUp(BigInt(actualCents+committedCents)*100n,BigInt(revisedCents)));
+  const bp=consumedBasisPoints(actualCents,committedCents,revisedCents);
+  return bp==null?null:bp/100;
+}
+
+export function alertFor(actualCents:number,committedCents:number,revisedCents:number):JobCostAlert{
+  if(revisedCents<=0)return 'NO_BUDGET';
+  const used=actualCents+committedCents;
+  if(used>revisedCents)return 'OVER';
+  // Integer bp compare: 89.99% (8999 bp) stays OK; 90.00% (9000 bp) is WARN.
+  if(used*10_000>=revisedCents*WARN_BP)return 'WARN';
+  return 'OK';
 }
 
 export function enrichJobCostRow(input:JobCostRowInput,startDate:string,endDate:string,asOfDate:string):JobCostRow{
@@ -95,14 +111,15 @@ export function enrichJobCostRow(input:JobCostRowInput,startDate:string,endDate:
   const actualCents=Math.trunc(input.actualCents);
   const committedCents=Math.trunc(input.committedCents);
   const revisedCents=budgetedCents+coImpactCents;
-  const remainingCents=revisedCents-actualCents-committedCents;
-  const consumedPct=consumedPercent(actualCents,committedCents,revisedCents);
   const alert=alertFor(actualCents,committedCents,revisedCents);
+  const remainingCents=revisedCents<=0?null:revisedCents-actualCents-committedCents;
+  const consumedBp=consumedBasisPoints(actualCents,committedCents,revisedCents);
+  const consumedPct=consumedBp==null?null:consumedBp/100;
   const projectedFinalCents=projectBurnProjection(actualCents,startDate,endDate,asOfDate);
   return {
     ...input,
     budgetedCents,coImpactCents,actualCents,committedCents,
-    revisedCents,remainingCents,consumedPct,alert,projectedFinalCents,
+    revisedCents,remainingCents,consumedPct,consumedBp,alert,projectedFinalCents,
   };
 }
 
@@ -131,7 +148,9 @@ export function buildJobCostPanel(input:{
 }):JobCostPanel{
   const rows=input.rows.map(r=>enrichJobCostRow(r,input.startDate,input.endDate,input.asOfDate));
   const totals=sumJobCostRows(input.rows,input.startDate,input.endDate,input.asOfDate);
-  const hasBudget=rows.some(r=>r.budgetedCents>0);
+  const hasBudget=rows.some(r=>r.budgetedCents>0)||totals.budgetedCents>0;
+  // Project without budget: force explicit NO_BUDGET on totals (rows already NO_BUDGET when revised≤0).
+  if(!hasBudget)totals.alert='NO_BUDGET';
   return {
     projectId:input.projectId,
     projectName:input.projectName,
@@ -175,10 +194,36 @@ export function budgetAmountToCents(amountDollars:number|string):number{
   return dollarsToCents(amountDollars);
 }
 
+/** Next PO number ignoring nulls (COALESCE(MAX(poNumber),0)+1). */
+export function nextPoNumberFromMax(maxPoNumber:number|null|undefined):number{
+  const max=typeof maxPoNumber==='number'&&Number.isFinite(maxPoNumber)?Math.trunc(maxPoNumber):0;
+  return Math.max(0,max)+1;
+}
+
+/** True when DELETE must be refused (409 → inactivate). */
+export function costCodeDeleteBlocked(usage:{
+  budgetedCents:number;
+  timesheets:number;
+  purchaseOrders:number;
+  materialUsage:number;
+  changeOrderLines:boolean;
+}):boolean{
+  return usage.budgetedCents>0
+    ||usage.timesheets>0
+    ||usage.purchaseOrders>0
+    ||usage.materialUsage>0
+    ||usage.changeOrderLines;
+}
+
 function csvCell(value:unknown){
   let s=String(value??'');
   if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;
   return '"'+s.replaceAll('"','""')+'"';
+}
+
+function formatPct(pct:number|null){
+  if(pct==null)return '';
+  return Number.isInteger(pct)?String(pct):pct.toFixed(2).replace(/\.?0+$/,'');
 }
 
 export function jobCostPanelToCsv(panel:JobCostPanel):string{
@@ -192,8 +237,8 @@ export function jobCostPanelToCsv(panel:JobCostPanel):string{
     (r.revisedCents/100).toFixed(2),
     (r.committedCents/100).toFixed(2),
     (r.actualCents/100).toFixed(2),
-    (r.remainingCents/100).toFixed(2),
-    r.consumedPct==null?'':String(r.consumedPct),
+    r.remainingCents==null?'':(r.remainingCents/100).toFixed(2),
+    formatPct(r.consumedPct),
     r.alert,
     r.projectedFinalCents==null?'':(r.projectedFinalCents/100).toFixed(2),
   ];

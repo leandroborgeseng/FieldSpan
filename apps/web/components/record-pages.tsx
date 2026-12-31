@@ -4,7 +4,7 @@ import Link from 'next/link';
 import {useRouter,usePathname} from 'next/navigation';
 import {Search,Plus,ArrowLeft,Download,Upload,LayoutGrid,List,CheckCircle2,ClipboardList,Camera,RefreshCw,AlertTriangle} from 'lucide-react';
 import {resources,human,cad,calculateCents,displayDate,mayTransition,type ResourceKey,type Field} from '@fieldspan/domain';
-import {api,post,patch,message,today,type Actor,type Row,type Options} from './api';
+import {api,post,patch,del,message,today,type Actor,type Row,type Options} from './api';
 import {PageHeader,Card,Button,Badge,Loading,Empty,ErrorBox,Kpi,SkeletonTable} from './ui';
 import {MobileCardList,MobileBoard} from './mobile-cards';
 import {ProjectJobCostSection} from './job-costing-page';
@@ -44,6 +44,21 @@ const emptyCopy=(resource:ResourceKey,t:(k:string)=>string)=>{
  return t('empty.generic');
 };
 const APPROVAL_RESOURCES=new Set(['timesheets','purchase-orders','safety','daily-logs','change-orders']);
+
+function ConfirmDeleteModal({open,onClose,onConfirm,busy,title,body}:{open:boolean;onClose:()=>void;onConfirm:()=>void;busy?:boolean;title:string;body:string}){
+ const {t}=useI18n();
+ if(!open)return null;
+ return <div className="cmdk-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+  <div className="modal-card" role="dialog" aria-modal="true" aria-label={title}>
+   <h2>{title}</h2>
+   <p className="muted">{body}</p>
+   <div className="form-footer" style={{marginTop:12}}>
+    <Button variant="outline" type="button" onClick={onClose}>{t('cancel')}</Button>
+    <Button type="button" disabled={busy} onClick={onConfirm}>{t('action.delete')}</Button>
+   </div>
+  </div>
+ </div>;
+}
 
 function ReturnModal({open,onClose,onConfirm,busy,mode='return'}:{open:boolean;onClose:()=>void;onConfirm:(note:string)=>void;busy?:boolean;mode?:'return'|'reject'}){
  const {t}=useI18n();
@@ -297,7 +312,7 @@ type CoLine={description:string;quantity:number|string;unit:string;unitCost:numb
 const emptyLine=():CoLine=>({description:'',quantity:1,unit:'each',unitCost:0,unitPrice:0,costCodeId:''});
 export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string|null;actor:Actor}){
  const {t,locale}=useI18n();
- const def=resources[resource];const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');const [history,setHistory]=useState<any[]>([]);const [returnOpen,setReturnOpen]=useState(false);const [closeSig,setCloseSig]=useState('');const [reopenOpen,setReopenOpen]=useState(false);const [voidOpen,setVoidOpen]=useState(false);const [lines,setLines]=useState<CoLine[]>([emptyLine()]);const [contract,setContract]=useState<any>(null);const [online,setOnline]=useState(typeof navigator==='undefined'?true:navigator.onLine);
+ const def=resources[resource];const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');const [history,setHistory]=useState<any[]>([]);const [returnOpen,setReturnOpen]=useState(false);const [closeSig,setCloseSig]=useState('');const [reopenOpen,setReopenOpen]=useState(false);const [voidOpen,setVoidOpen]=useState(false);const [deleteOpen,setDeleteOpen]=useState(false);const [lines,setLines]=useState<CoLine[]>([emptyLine()]);const [contract,setContract]=useState<any>(null);const [online,setOnline]=useState(typeof navigator==='undefined'?true:navigator.onLine);
  useEffect(()=>{const on=()=>setOnline(true);const off=()=>setOnline(false);window.addEventListener('online',on);window.addEventListener('offline',off);return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off);};},[]);
  useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options'),id?api<any[]>('/records/'+resource+'/'+id+'/history').catch(()=>[]):Promise.resolve([])]).then(async ([r,o,h])=>{if(!active)return;setRow(r);setOptions(o);setHistory(h);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);if(r?.supervisorSignature)setCloseSig(String(r.supervisorSignature));if(resource==='change-orders'){const existing=Array.isArray(r?.lines)?r!.lines as CoLine[]:[];setLines(existing.length?existing.map(l=>({description:l.description,quantity:l.quantity,unit:l.unit,unitCost:l.unitCost,unitPrice:l.unitPrice,costCodeId:l.costCodeId??''})):[emptyLine()]);}if(resource==='projects'&&r?.id&&actor.role!=='WORKER'){api<any>('/records/projects/'+r.id+'/contract').then(c=>active&&setContract(c)).catch(()=>{});}if(resource==='change-orders'&&r?.projectId&&actor.role!=='WORKER'){api<any>('/records/projects/'+r.projectId+'/contract').then(c=>active&&setContract(c)).catch(()=>{});}}).catch(e=>active&&setError(message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
  useEffect(()=>{if(!photo){setPhotoUrl('');return;}const url=URL.createObjectURL(photo);setPhotoUrl(url);return ()=>URL.revokeObjectURL(url);},[photo]);
@@ -392,6 +407,17 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
   const base64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file)});
   const saved=await post('/records/documents/'+row.id+'/attachment',{fileName:file.name,mimeType:file.type,base64,version:row.version});setRow(saved);setFile(null);setSuccess('Attachment saved.');
  }catch(e){setError(message(e))}finally{setSaving(false)}}
+ async function removeCostCode(){
+  if(!row||resource!=='cost-codes')return;
+  setSaving(true);setError('');
+  try{
+   await del('/records/cost-codes/'+row.id);
+   setDeleteOpen(false);
+   setSuccess(t('action.deleted'));
+   router.push('/cost-codes');
+  }catch(e){setError(message(e));setDeleteOpen(false);}
+  finally{setSaving(false);}
+ }
  if(loading)return <Loading/>;
  const transitions=row&&def.transitions?.[row.status]?.filter(t=>mayTransition(resource,row.status,t,actor.role))||[];
  const canApprove=transitions.includes('APPROVED');
@@ -454,6 +480,10 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
   return <div key={status} className="other-transition-row">{needsQty&&<label>Cumulative received quantity<input type="number" inputMode="decimal" min={0} max={Number(row.quantity)} step=".01" value={received} onChange={e=>setReceived(e.target.value)}/></label>}
   <Button variant="outline" disabled={saving||(needsQty&&!received)} onClick={()=>void applyStatus(status)}>{status==='ORDERED'?t('action.markOrdered'):status==='SUBMITTED'?t('action.submit'):human(status)}</Button></div>;
  })}</div>}
+ {resource==='cost-codes'&&actor.role!=='WORKER'&&<div className="decision-actions" style={{marginTop:12}}>
+  <p className="muted">{t('jc.deleteHelp')}</p>
+  <Button variant="outline" disabled={saving} onClick={()=>setDeleteOpen(true)}>{t('action.delete')}</Button>
+ </div>}
  <small>Version {row.version} · {displayDate(row.updatedAt)}</small></Card>}
  {row&&history.length>0&&<Card title={t('audit.timeline')} className="workflow"><ol className="audit-timeline">{history.map(ev=><li key={ev.id}><div><strong>{ev.actorName}</strong> · {statusLabel(ev.toStatus,locale)}{ev.fromStatus?` (${statusLabel(ev.fromStatus,locale)} → ${statusLabel(ev.toStatus,locale)})`:''}</div><small>{new Date(ev.createdAt).toLocaleString(locale==='fr'?'fr-CA':'en-CA')}</small>{ev.note&&<p className="decision-note">{ev.note}</p>}</li>)}</ol></Card>}
  {resource==='documents'&&row&&<Card title="Attachment" className="workflow">{row.fileName?<a href={'/api/records/documents/'+row.id+'/attachment'} className="attachment"><Download size={18}/>{row.fileName}</a>:<p className="muted">No attachment.</p>}<label>Choose PDF or image<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" capture="environment" onChange={e=>setFile(e.target.files?.[0]??null)}/></label><Button disabled={!file||saving} onClick={upload}><Upload size={16}/> Upload (5 MB max)</Button></Card>}
@@ -463,5 +493,6 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  <ReturnModal open={returnOpen} busy={saving} mode={resource==='change-orders'?'reject':'return'} onClose={()=>setReturnOpen(false)} onConfirm={note=>void applyStatus(resource==='change-orders'?'REJECTED':'RETURNED',note)}/>
  <ReturnModal open={reopenOpen} busy={saving} onClose={()=>setReopenOpen(false)} onConfirm={note=>void applyStatus('DRAFT',note)}/>
  <ReturnModal open={voidOpen} busy={saving} mode="reject" onClose={()=>setVoidOpen(false)} onConfirm={note=>void applyStatus('VOID',note)}/>
+ <ConfirmDeleteModal open={deleteOpen} busy={saving} title={t('jc.delete')} body={t('jc.deleteConfirm')} onClose={()=>setDeleteOpen(false)} onConfirm={()=>void removeCostCode()}/>
 </>;
 }

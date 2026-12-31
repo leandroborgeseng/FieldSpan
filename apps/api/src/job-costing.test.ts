@@ -6,8 +6,11 @@ import {
   buildJobCostPanel,
   calendarDaysInclusive,
   committedPoCents,
+  consumedBasisPoints,
   consumedPercent,
   jobCostPanelToCsv,
+  costCodeDeleteBlocked,
+  nextPoNumberFromMax,
   projectBurnProjection,
   receivedPoCents,
   subDecimals,
@@ -39,6 +42,21 @@ test('committed PO is unreceived qty × unit cost; received is actual',()=>{
   assert.equal(subDecimals(100,40),'60');
 });
 
+test('alert thresholds use basis points before display rounding (89.99% OK, 90% WARN, 100.01% OVER)',()=>{
+  // Budget $100.00 = 10000¢
+  assert.equal(alertFor(8999,0,10000),'OK'); // 89.99%
+  assert.equal(alertFor(9000,0,10000),'WARN'); // 90.00%
+  assert.equal(alertFor(10000,0,10000),'WARN'); // 100.00%
+  assert.equal(alertFor(10001,0,10000),'OVER'); // 100.01%
+  assert.equal(consumedBasisPoints(8999,0,10000),8999);
+  assert.equal(consumedPercent(8999,0,10000),89.99);
+  assert.equal(consumedBasisPoints(9000,0,10000),9000);
+  assert.equal(consumedPercent(9000,0,10000),90);
+  assert.equal(consumedPercent(10000,0,10000),100);
+  // Half-up on display bp must not flip 89.99 into WARN
+  assert.notEqual(alertFor(8999,0,10000),'WARN');
+});
+
 test('revised budget adds approved CO cost impact; alert and projection',()=>{
   const panel=buildJobCostPanel({
     projectId:'p1',projectName:'ZZTESTE Tower',projectCode:'ZZ-JC',
@@ -59,7 +77,6 @@ test('revised budget adds approved CO cost impact; alert and projection',()=>{
   assert.equal(consumedPercent(108000,0,120000),90);
   assert.equal(calendarDaysInclusive('2026-01-01','2026-01-11'),11);
   assert.equal(calendarDaysInclusive('2026-01-01','2026-01-31'),31);
-  // 11 elapsed of 31 → projected = halfUp(50000*31/11)
   assert.equal(projectBurnProjection(50000,'2026-01-01','2026-01-31','2026-01-11'),Number(divHalfUp(50000n*31n,11n)));
   assert.equal(projectBurnProjection(50000,'2026-01-01','2026-01-31','2026-02-01'),50000);
   assert.ok(panel.projectionMethod.includes('Linear burn'));
@@ -79,12 +96,33 @@ test('CSV export includes header and totals row',()=>{
   assert.ok(csv.startsWith('\uFEFF'));
 });
 
-test('panel without budget flags hasBudget false and avoids misleading variance pressure',()=>{
+test('panel without budget returns NO_BUDGET and no misleading remaining/consumed',()=>{
   const panel=buildJobCostPanel({
     projectId:'p1',projectName:'ZZ',projectCode:'ZZ',
     startDate:'2026-01-01',endDate:'2026-02-01',asOfDate:'2026-01-15',
-    rows:[{costCodeId:null,code:'UNALLOCATED',description:'x',category:'UNALLOCATED',budgetedCents:0,coImpactCents:0,actualCents:500,committedCents:0}],
+    rows:[{costCodeId:'c0',code:'Z-0',description:'Zero',category:'OTHER',budgetedCents:0,coImpactCents:0,actualCents:2468,committedCents:0}],
   });
   assert.equal(panel.hasBudget,false);
+  assert.equal(panel.totals.alert,'NO_BUDGET');
+  assert.equal(panel.rows[0].alert,'NO_BUDGET');
   assert.equal(panel.totals.consumedPct,null);
+  assert.equal(panel.totals.remainingCents,null);
+  assert.equal(panel.totals.actualCents,2468);
+  assert.equal(alertFor(2468,0,0),'NO_BUDGET');
+});
+
+test('next PO number ignores null max (NULLS LAST / COALESCE MAX)',()=>{
+  assert.equal(nextPoNumberFromMax(null),1);
+  assert.equal(nextPoNumberFromMax(undefined),1);
+  assert.equal(nextPoNumberFromMax(0),1);
+  assert.equal(nextPoNumberFromMax(7),8);
+});
+
+test('cost code delete blocked when used; allowed when pristine',()=>{
+  assert.equal(costCodeDeleteBlocked({budgetedCents:0,timesheets:0,purchaseOrders:0,materialUsage:0,changeOrderLines:false}),false);
+  assert.equal(costCodeDeleteBlocked({budgetedCents:100,timesheets:0,purchaseOrders:0,materialUsage:0,changeOrderLines:false}),true);
+  assert.equal(costCodeDeleteBlocked({budgetedCents:0,timesheets:1,purchaseOrders:0,materialUsage:0,changeOrderLines:false}),true);
+  assert.equal(costCodeDeleteBlocked({budgetedCents:0,timesheets:0,purchaseOrders:1,materialUsage:0,changeOrderLines:false}),true);
+  assert.equal(costCodeDeleteBlocked({budgetedCents:0,timesheets:0,purchaseOrders:0,materialUsage:1,changeOrderLines:false}),true);
+  assert.equal(costCodeDeleteBlocked({budgetedCents:0,timesheets:0,purchaseOrders:0,materialUsage:0,changeOrderLines:true}),true);
 });
