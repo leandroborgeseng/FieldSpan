@@ -52,7 +52,7 @@ function ConfirmDeleteModal({open,onClose,onConfirm,busy,title,body}:{open:boole
   <div className="modal-card" role="dialog" aria-modal="true" aria-label={title}>
    <h2>{title}</h2>
    <p className="muted">{body}</p>
-   <div className="form-footer" style={{marginTop:12}}>
+   <div className="modal-footer">
     <Button variant="outline" type="button" onClick={onClose}>{t('cancel')}</Button>
     <Button type="button" disabled={busy} onClick={onConfirm}>{t('action.delete')}</Button>
    </div>
@@ -76,7 +76,7 @@ function ReturnModal({open,onClose,onConfirm,busy,mode='return'}:{open:boolean;o
    <p className="muted">{help}</p>
    <label htmlFor="return-reason">{reason}<textarea id="return-reason" rows={4} value={note} onChange={e=>setNote(e.target.value)} required/></label>
    {err&&<ErrorBox error={err}/>}
-   <div className="form-footer" style={{marginTop:12}}>
+   <div className="modal-footer">
     <Button variant="outline" type="button" onClick={onClose}>{t('cancel')}</Button>
     <Button type="button" disabled={busy} onClick={()=>{if(!note.trim()){setErr(required);return;}onConfirm(note.trim());}}>{title}</Button>
    </div>

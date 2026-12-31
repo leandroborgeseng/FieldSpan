@@ -104,6 +104,30 @@ test('approvals page ships mobile cards with approve/reject actions at 390px',as
   assert.ok(css.includes('min-height:44px'));
 });
 
+test('confirm modals use modal-footer not form-footer; form-footer stays hidden on mobile',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {fileURLToPath}=await import('node:url');
+  const {dirname,join}=await import('node:path');
+  const dir=dirname(fileURLToPath(import.meta.url));
+  const src=readFileSync(join(dir,'record-pages.tsx'),'utf8');
+  assert.ok(src.includes('ConfirmDeleteModal'));
+  assert.ok(src.includes('className="modal-footer"'));
+  // Modal footers must not reuse the mobile-hidden form-footer class.
+  const modalBlocks=src.split('function ConfirmDeleteModal')[1]?.split('function ReturnModal')??[];
+  const confirmBody=modalBlocks[0]??'';
+  assert.ok(confirmBody.includes('modal-footer'));
+  assert.equal(confirmBody.includes('form-footer'),false);
+  const returnBody=src.split('function ReturnModal')[1]?.split('export function ApprovalsPage')[0]??'';
+  assert.ok(returnBody.includes('modal-footer'));
+  assert.equal(/className="form-footer"/.test(returnBody),false);
+  // Editor forms still use form-footer (sticky bar pattern on mobile).
+  assert.ok(src.includes('className="form-footer"')||src.includes('className="form-footer '));
+  const css=readFileSync(join(dir,'../app/globals.css'),'utf8');
+  assert.ok(css.includes('.modal-footer'));
+  assert.ok(css.includes('.form-footer{display:none}'));
+  assert.ok(css.includes('.modal-footer .button')||css.includes('.modal-footer .button{'));
+});
+
 test('daily logs DataTable columns include Author for Columns selector',()=>{
   const cols=resources['daily-logs'].columns;
   assert.ok(cols.includes('authorName'));
