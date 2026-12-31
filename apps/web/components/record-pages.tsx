@@ -14,7 +14,7 @@ import {buildTimesheetCreatePayload} from './timesheet-payload';
 import {BatchActionBar,DataTable,type DataColumn} from './data-table';
 import {NUMERIC_COLUMNS} from './table-prefs';
 
-const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='poNumber'?'PO #':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
+const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='authorName'?'Author':c==='poNumber'?'PO #':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
 function valueOf(key:ResourceKey,col:string,row:Record<string,any>,options:Options){
  const value=row[col];const field=resources[key].fields.find(f=>f.key===col);
  if(col==='poNumber')return typeof value==='number'?'PO-'+String(value).padStart(4,'0'):'—';
@@ -334,8 +334,8 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
   try{
    const wx=await api<{ok:boolean;summary:string|null;tempC:number|null;notes:string|null;error?:string}>('/records/daily-logs/weather?projectId='+values.projectId);
    if(wx.ok){change('weatherSource','OPEN_METEO');change('weatherSummary',wx.summary??'');change('weatherTempC',wx.tempC??'');if(wx.notes)change('weatherNotes',wx.notes);setSuccess(t('daily.weatherFetch'));}
-   else {change('weatherSource','MANUAL');setError(wx.error||'Weather unavailable — enter manually.');}
-  }catch(e){change('weatherSource','MANUAL');setError(message(e));}
+   else {change('weatherSource','MANUAL');setError(t('daily.weatherUnavailable'));}
+  }catch{change('weatherSource','MANUAL');setError(t('daily.weatherOffline'));}
   finally{setSaving(false);}
  }
  async function refreshLabour(){

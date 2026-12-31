@@ -1,5 +1,6 @@
 import {test,before} from 'node:test';
 import assert from 'node:assert/strict';
+import {resources} from '@fieldspan/domain';
 import {DENSITY_ROW_PX,readDensity,readVisibleColumns,sortRows,toggleSort,writeDensity,writeVisibleColumns} from './table-prefs';
 import {defaultPaletteActions,filterPaletteActions} from './palette-actions';
 
@@ -69,4 +70,13 @@ test('unified approvals destinations are available to managers via palette',()=>
   const actions=defaultPaletteActions('MANAGER');
   assert.ok(actions.some(a=>a.id==='nav-approvals'));
   assert.ok(actions.some(a=>a.id==='approve-queue'));
+});
+
+test('daily logs DataTable columns include Author for Columns selector',()=>{
+  const cols=resources['daily-logs'].columns;
+  assert.ok(cols.includes('authorName'));
+  assert.ok(cols.includes('workDate'));
+  const all=cols.slice();
+  writeVisibleColumns('daily-logs',all);
+  assert.ok(readVisibleColumns('daily-logs',all).includes('authorName'));
 });

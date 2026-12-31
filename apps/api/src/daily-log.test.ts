@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   assertMutableStatus,
   buildDailyLogPdf,
+  extractPdfText,
   labourFromTimesheets,
   requireCloseSignature,
   requireReopenNote,
   summarizeLabour,
   weatherCodeLabel,
   fetchOpenMeteoWeather,
+  dailyLogFontPath,
 } from './daily-log';
+import {mayTransition} from '@fieldspan/domain';
 
 test('labour snapshot pulls submitted and approved timesheets only',()=>{
   const entries=labourFromTimesheets([
@@ -36,8 +39,8 @@ test('closed logs are immutable until audited reopen',()=>{
   assert.equal(requireReopenNote('APPROVED','CLOSED',undefined),null);
 });
 
-test('PDF generation produces a valid PDF header and key sections',()=>{
-  const pdf=buildDailyLogPdf({
+test('PDF generation produces a valid PDF header and key sections',async()=>{
+  const pdf=await buildDailyLogPdf({
     id:'zzteste-log',
     workDate:'2026-12-31',
     projectName:'ZZTESTE Tower',
@@ -58,13 +61,40 @@ test('PDF generation produces a valid PDF header and key sections',()=>{
     closedAt:'2026-12-31T18:00:00.000Z',
     authorName:'admin@aion.local',
   });
-  const text=pdf.toString('latin1');
-  assert.ok(text.startsWith('%PDF-1.4'));
+  assert.ok(pdf.subarray(0,5).toString()==='%PDF-');
+  const text=extractPdfText(pdf);
   assert.ok(text.includes('FieldSpan'));
   assert.ok(text.includes('ZZTESTE Tower'));
   assert.ok(text.includes('Framed corridor'));
   assert.ok(text.includes('ZZTESTE Supervisor'));
-  assert.ok(text.includes('%%EOF'));
+});
+
+test('PDF preserves Portuguese/French accents with embedded DejaVu',async()=>{
+  assert.ok(dailyLogFontPath().endsWith('DejaVuSans.ttf'));
+  const sample='ç ã é ô João instalação';
+  const pdf=await buildDailyLogPdf({
+    id:'zzteste-accents',
+    workDate:'2026-12-31',
+    projectName:'Torre São João',
+    projectCode:'ZZ-AC',
+    status:'DRAFT',
+    weatherSource:'MANUAL',
+    weatherSummary:'Neige',
+    labour:[],
+    activities:sample,
+    occurrences:'Aço e instalação',
+    visitors:'Inspeção municipal — João',
+    authorName:'João Silva',
+  });
+  const text=extractPdfText(pdf);
+  assert.ok(text.includes('ç'),'missing ç: '+JSON.stringify(text.slice(0,200)));
+  assert.ok(text.includes('ã'),'missing ã');
+  assert.ok(text.includes('é'),'missing é');
+  assert.ok(text.includes('ô'),'missing ô');
+  assert.ok(text.includes('João'),'missing João');
+  assert.ok(text.includes('instalação'),'missing instalação');
+  assert.equal(text.includes('instala??o'),false);
+  assert.equal(text.includes('Jo?o'),false);
 });
 
 test('weather code labels cover clear and rain',()=>{
@@ -100,4 +130,12 @@ test('project+day uniqueness key is stable for concurrent create collision detec
   assert.equal(key('org','proj','2026-12-31'),key('org','proj','2026-12-31'));
   assert.notEqual(key('org','proj','2026-12-31'),key('org','proj','2026-12-30'));
   assert.notEqual(key('org','a','2026-12-31'),key('org','b','2026-12-31'));
+});
+
+test('worker forging approve/return/close/reopen is denied by mayTransition (API maps to 403)',()=>{
+  assert.equal(mayTransition('daily-logs','SUBMITTED','APPROVED','WORKER'),false);
+  assert.equal(mayTransition('daily-logs','SUBMITTED','RETURNED','WORKER'),false);
+  assert.equal(mayTransition('daily-logs','APPROVED','CLOSED','WORKER'),false);
+  assert.equal(mayTransition('daily-logs','CLOSED','DRAFT','WORKER'),false);
+  assert.equal(mayTransition('daily-logs','DRAFT','SUBMITTED','WORKER'),true);
 });

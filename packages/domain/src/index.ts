@@ -58,7 +58,7 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
   note('visitors','Visitors & inspections'),
   text('photoCaption','Photo caption',false),
   text('supervisorSignature','Supervisor signature',false),
- ],columns:['workDate','projectId','locationId','weatherSource','weatherSummary','status'],statuses:dailyLogStatuses,transitions:dailyLogTransitions},
+ ],columns:['workDate','projectId','locationId','authorName','weatherSource','weatherSummary','status'],statuses:dailyLogStatuses,transitions:dailyLogTransitions},
 };
 export const resourceKeys=Object.keys(resources) as ResourceKey[];
 export const isResource=(key:string):key is ResourceKey=>Object.prototype.hasOwnProperty.call(resources,key);

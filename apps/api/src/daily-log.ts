@@ -1,5 +1,11 @@
 /** Pure helpers for daily logs: labour pull, weather, PDF, close/reopen rules. */
 
+import PDFDocument from 'pdfkit';
+import {existsSync,mkdtempSync,unlinkSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+
 export type LabourEntry={
   timesheetId:string;
   workerId:string;
@@ -123,76 +129,87 @@ export function requireReopenNote(fromStatus:string,toStatus:string,note:string|
   return null;
 }
 
-/** Minimal single-page PDF (Helvetica) without paid services or native deps. */
-export function buildDailyLogPdf(input:DailyLogPdfInput):Buffer{
-  const lines:string[]=[];
-  const push=(s:string)=>{for(const part of wrap(s,90))lines.push(part);};
-  push('FieldSpan — Daily log');
-  push(input.projectName+' ('+input.projectCode+')');
-  push('Date: '+input.workDate+(input.locationName?' · '+input.locationName:''));
-  push('Status: '+input.status+(input.authorName?' · Author: '+input.authorName:''));
-  push('');
-  push('Weather ('+input.weatherSource+'): '+(input.weatherSummary||'—')+(input.weatherTempC!=null?' · '+input.weatherTempC+' °C':''));
-  if(input.weatherNotes)push(input.weatherNotes);
-  push('');
-  push('Labour on site');
-  if(!input.labour.length)push('  (none from submitted/approved timesheets)');
-  for(const e of input.labour){
-    push('  - '+e.workerName+' · '+e.trade+' · '+(e.payMode==='HOURLY'?e.hours+' h':e.quantity+' units')+' · '+e.status);
-  }
-  if(input.labourNotes)push('Labour notes: '+input.labourNotes);
-  push('');
-  push('Activities: '+(input.activities||'—'));
-  push('Equipment received: '+(input.equipmentReceived||'—'));
-  push('Materials received: '+(input.materialsReceived||'—'));
-  push('Occurrences / delays: '+(input.occurrences||'—')+(input.occurrenceCategory?' ['+input.occurrenceCategory+']':'')+(input.occurrenceImpact?' impact '+input.occurrenceImpact:''));
-  push('Visitors / inspections: '+(input.visitors||'—'));
-  push('');
-  push('Photos');
-  if(!input.photos?.length)push('  (none)');
-  else for(const p of input.photos)push('  - '+(p.fileName||'photo')+(p.caption?': '+p.caption:''));
-  push('');
-  push('Supervisor signature: '+(input.supervisorSignature||'—'));
-  if(input.closedAt)push('Closed at: '+input.closedAt);
-
-  const content=lines.map((line,i)=>{
-    const y=792-50-(i*14);
-    return `BT /F1 10 Tf 40 ${y} Td (${escapePdf(line)}) Tj ET`;
-  }).join('\n');
-
-  const objects:string[]=[];
-  objects.push('1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj');
-  objects.push('2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj');
-  objects.push('3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources<< /Font<< /F1 5 0 R >> >> >>endobj');
-  objects.push(`4 0 obj<< /Length ${Buffer.byteLength(content,'utf8')} >>stream\n${content}\nendstream endobj`);
-  objects.push('5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj');
-
-  let pdf='%PDF-1.4\n';
-  const offsets=[0];
-  for(const obj of objects){
-    offsets.push(Buffer.byteLength(pdf,'utf8'));
-    pdf+=obj+'\n';
-  }
-  const xref=Buffer.byteLength(pdf,'utf8');
-  pdf+=`xref\n0 ${objects.length+1}\n`;
-  pdf+='0000000000 65535 f \n';
-  for(let i=1;i<offsets.length;i++)pdf+=String(offsets[i]).padStart(10,'0')+' 00000 n \n';
-  pdf+=`trailer<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return Buffer.from(pdf,'utf8');
+/** Bundled DejaVu Sans (Bitstream Vera / Arev free license) — never fetched at runtime. */
+export function dailyLogFontPath(){
+  const candidates=[
+    join(__dirname,'..','..','assets','fonts','DejaVuSans.ttf'),
+    join(process.cwd(),'assets','fonts','DejaVuSans.ttf'),
+    join(process.cwd(),'apps','api','assets','fonts','DejaVuSans.ttf'),
+  ];
+  for(const p of candidates)if(existsSync(p))return p;
+  throw new Error('Bundled DejaVuSans.ttf not found under apps/api/assets/fonts');
 }
 
-function escapePdf(s:string){
-  return s.replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)').replace(/[^\x20-\x7E]/g,'?');
+/** Single-page PDF with embedded Unicode font (no paid service, offline-safe). */
+export function buildDailyLogPdf(input:DailyLogPdfInput):Promise<Buffer>{
+  return new Promise((resolve,reject)=>{
+    try{
+      const font=dailyLogFontPath();
+      const doc=new PDFDocument({size:'LETTER',margin:48,autoFirstPage:true});
+      const chunks:Buffer[]=[];
+      doc.on('data',(c:Buffer)=>chunks.push(c));
+      doc.on('error',reject);
+      doc.on('end',()=>resolve(Buffer.concat(chunks)));
+      doc.registerFont('Body',font);
+      doc.font('Body').fontSize(14).text('FieldSpan — Daily log');
+      doc.moveDown(0.4);
+      doc.fontSize(11);
+      const line=(s:string)=>doc.text(s,{width:516});
+      line(input.projectName+' ('+input.projectCode+')');
+      line('Date: '+input.workDate+(input.locationName?' · '+input.locationName:''));
+      line('Status: '+input.status+(input.authorName?' · Author: '+input.authorName:''));
+      doc.moveDown(0.3);
+      line('Weather ('+input.weatherSource+'): '+(input.weatherSummary||'—')+(input.weatherTempC!=null?' · '+input.weatherTempC+' °C':''));
+      if(input.weatherNotes)line(input.weatherNotes);
+      doc.moveDown(0.3);
+      line('Labour on site');
+      if(!input.labour.length)line('  (none from submitted/approved timesheets)');
+      for(const e of input.labour){
+        line('  - '+e.workerName+' · '+e.trade+' · '+(e.payMode==='HOURLY'?e.hours+' h':e.quantity+' units')+' · '+e.status);
+      }
+      if(input.labourNotes)line('Labour notes: '+input.labourNotes);
+      doc.moveDown(0.3);
+      line('Activities: '+(input.activities||'—'));
+      line('Equipment received: '+(input.equipmentReceived||'—'));
+      line('Materials received: '+(input.materialsReceived||'—'));
+      line('Occurrences / delays: '+(input.occurrences||'—')+(input.occurrenceCategory?' ['+input.occurrenceCategory+']':'')+(input.occurrenceImpact?' impact '+input.occurrenceImpact:''));
+      line('Visitors / inspections: '+(input.visitors||'—'));
+      doc.moveDown(0.3);
+      line('Photos');
+      if(!input.photos?.length)line('  (none)');
+      else for(const p of input.photos)line('  - '+(p.fileName||'photo')+(p.caption?': '+p.caption:''));
+      doc.moveDown(0.3);
+      line('Supervisor signature: '+(input.supervisorSignature||'—'));
+      if(input.closedAt)line('Closed at: '+input.closedAt);
+      doc.end();
+    }catch(e){reject(e);}
+  });
 }
-function wrap(s:string,width:number){
-  const out:string[]=[];
-  let rest=s;
-  while(rest.length>width){
-    let cut=rest.lastIndexOf(' ',width);
-    if(cut<20)cut=width;
-    out.push(rest.slice(0,cut));
-    rest=rest.slice(cut).trimStart();
+
+/** Extract plain text from a daily-log PDF (prefers pdftotext; falls back to embedded Unicode hex). */
+export function extractPdfText(pdf:Buffer):string{
+  const dir=mkdtempSync(join(tmpdir(),'fs-pdf-'));
+  const file=join(dir,'log.pdf');
+  writeFileSync(file,pdf);
+  try{
+    const r=spawnSync('pdftotext',['-layout',file,'-'],{encoding:'utf8'});
+    if(r.status===0&&typeof r.stdout==='string'&&r.stdout.trim())return r.stdout;
+  }catch{/* fall through */}
+  finally{
+    try{unlinkSync(file);}catch{/* ignore */}
   }
-  out.push(rest);
-  return out;
+  const parts:string[]=[];
+  const hexRe=/<((?:FEFF|feff)[0-9A-Fa-f]+)>/g;
+  let m:RegExpExecArray|null;
+  const raw=pdf.toString('binary');
+  while((m=hexRe.exec(raw))){
+    const hex=m[1];
+    let s='';
+    for(let i=0;i<hex.length;i+=4){
+      const code=parseInt(hex.slice(i,i+4),16);
+      if(code&&code!==0xfeff)s+=String.fromCharCode(code);
+    }
+    if(s)parts.push(s);
+  }
+  return parts.join('\n');
 }

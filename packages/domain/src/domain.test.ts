@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {calculateCents,mayTransition,validateFields,human} from './index';
+import {calculateCents,mayTransition,validateFields,human,resources} from './index';
 test('human preserves JHA and Québec spelling',()=>{
  assert.equal(human('JHA'),'JHA');
  assert.equal(human('daily jha register'),'Daily JHA Register');
@@ -37,6 +37,11 @@ test('daily log uniqueness fields validate project date and weather',()=>{
  assert.equal(row.workDate,'2026-12-31');
  assert.equal(row.weatherSource,'MANUAL');
  assert.throws(()=>validateFields('daily-logs',{workDate:'2026-02-31'},true));
+});
+test('daily log list columns include author for desktop DataTable',()=>{
+ assert.ok(resources['daily-logs'].columns.includes('authorName'));
+ assert.ok(resources['daily-logs'].columns.includes('workDate'));
+ assert.equal(resources['daily-logs'].fields.some(f=>f.key==='authorName'),false);
 });
 test('reject overposting, impossible dates and invalid quantities',()=>{
  assert.throws(()=>validateFields('timesheets',{orgId:'other'},true));

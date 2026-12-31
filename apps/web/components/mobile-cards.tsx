@@ -52,7 +52,8 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
       line3=refLabel(options,'workerId',r.workerId)+(r.inspection?' · Inspections ok':'')+(r.acknowledged?' · Signed':'');
     }else if(resource==='daily-logs'){
       title=longDate(String(r.workDate));line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
-      line3=(r.weatherSummary?String(r.weatherSummary):String(r.weatherSource||'Weather'))+(Array.isArray(r.labourSnapshot)?' · '+r.labourSnapshot.length+' labour':'');
+      const author=r.authorName?String(r.authorName):(r.createdBy?String(r.createdBy):'');
+      line3=(author?author+' · ':'')+(r.weatherSummary?String(r.weatherSummary):String(r.weatherSource||'Weather'))+(Array.isArray(r.labourSnapshot)?' · '+r.labourSnapshot.length+' labour':'');
     }else if(resource==='projects'){
       title=String(r.name);line2=String(r.code)+' · '+String(r.city);line3=r.manager?String(r.manager):'';
     }else if(resource==='workers'){

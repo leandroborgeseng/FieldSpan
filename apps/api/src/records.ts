@@ -105,16 +105,29 @@ export class RecordService{
   if(resources[key].worker==='own'||resources[key].worker==='create')return {...org,workerId:a.workerId,projectId:{in:ids}};
   throw denied();
  }
+ private async withAuthorNames(items:Row[]):Promise<Row[]>{
+  const ids=[...new Set(items.map(i=>typeof i.createdBy==='string'?i.createdBy:null).filter((id):id is string=>!!id))];
+  if(!ids.length)return items.map(i=>({...i,authorName:null}));
+  const users=await this.db.user.findMany({where:{id:{in:ids}},select:{id:true,name:true,email:true}});
+  const byId=new Map(users.map(u=>[u.id,u.name||u.email||null]));
+  return items.map(i=>({...i,authorName:typeof i.createdBy==='string'?byId.get(i.createdBy)??null:null}));
+ }
  async list(key:ResourceKey,a:Actor,offset=0,limit=100){
   const where=await this.scope(this.db,key,a);
   const delegate=model(this.db,key);
   const [items,total]=await Promise.all([delegate.findMany({where,select:select(key),orderBy:{createdAt:'desc'},skip:offset,take:limit}),delegate.count({where})]);
   if(a.role==='WORKER'&&key==='projects')for(const item of items)delete item.contractValue;
+  if(key==='daily-logs')return {items:await this.withAuthorNames(items as Row[]),total,offset,limit};
   return {items,total,offset,limit};
  }
  async one(tx:Tx,key:ResourceKey,a:Actor,id:string){
   const row=await model(tx,key).findFirst({where:{...await this.scope(tx,key,a),id},select:select(key)});
-  if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;return row;
+  if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;
+  if(key==='daily-logs'){
+   const [enriched]=await this.withAuthorNames([row as Row]);
+   return enriched;
+  }
+  return row;
  }
  async get(key:ResourceKey,a:Actor,id:string){return this.one(this.db,key,a,id);}
  async formOptions(key:ResourceKey,a:Actor){
@@ -271,7 +284,10 @@ export class RecordService{
   return this.db.$transaction(async tx=>{
    const old=await this.one(tx,key,a,id);
    if(old.version!==p.version)throw new ConflictException('Record changed. Refresh and try again.');
-   if(!mayTransition(key,old.status,p.status,a.role))throw new ConflictException('This status change is not available.');
+   if(!mayTransition(key,old.status,p.status,a.role)){
+    if(a.role==='WORKER')throw denied();
+    throw new ConflictException('This status change is not available.');
+   }
    const noteErr=requireReturnNote(p.status,p.note);if(noteErr)throw new BadRequestException(noteErr);
    if(key==='daily-logs'){
     const reopenErr=requireReopenNote(String(old.status),p.status,p.note);if(reopenErr)throw new BadRequestException(reopenErr);
@@ -356,7 +372,7 @@ export class RecordService{
   const author=await this.db.user.findUnique({where:{id:String(row.createdBy)},select:{name:true,email:true}});
   const labour=Array.isArray(row.labourSnapshot)?row.labourSnapshot as LabourEntry[]:[];
   const photos=Array.isArray(row.photos)?row.photos as {caption?:string;fileName?:string}[]:[];
-  const pdf=buildDailyLogPdf({
+  const pdf=await buildDailyLogPdf({
    id:row.id,
    workDate:String(row.workDate),
    projectName:project?.name??'Project',
