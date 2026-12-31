@@ -8,10 +8,11 @@ import {IdempotencyBusyError,withIdempotencyClaim} from './idempotency';
 import {SessionGuard,type Actor,type AuthedRequest} from './security';
 import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} from './workflow';
 import {assertMutableStatus,buildDailyLogPdf,fetchOpenMeteoWeather,labourFromTimesheets,requireCloseSignature,requireReopenNote,type LabourEntry} from './daily-log';
+import {assertMutableChangeOrder,buildChangeOrderPdf,formatCoNumber,nextCoNumber,normalizeLines,requireRejectOrVoidNote,revisedContractCents,summarizeLines,type ChangeOrderLine} from './change-order';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
- clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document','daily-logs':'dailyLog',
+ clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document','daily-logs':'dailyLog','change-orders':'changeOrder',
 } as const;
 type Tx=Prisma.TransactionClient;
 type Row=Record<string,any> & {id:string;orgId:string;version:number}; // Dynamic delegate selected exclusively from the typed whitelist.
@@ -26,6 +27,7 @@ const select=(key:ResourceKey)=>{
  if(key==='safety')result.signedAt=true;
  if(key==='documents')Object.assign(result,{fileName:true,mimeType:true});
  if(key==='daily-logs')Object.assign(result,{labourSnapshot:true,photos:true,closedAt:true,closedBy:true,workerId:true});
+ if(key==='change-orders')Object.assign(result,{coNumber:true,lines:true,costTotalCents:true,priceTotalCents:true,attachments:true,scheduleImpactDays:true});
  return result;
 };
 const version=z.number().int().positive();
@@ -74,13 +76,22 @@ export class RecordService{
    if(!a.workerId)throw denied();
    if(key!=='daily-logs')raw.workerId=a.workerId;
   }
+  if(key==='change-orders'){
+   try{normalizeLines(this.extractLines(raw));}
+   catch(e){throw new BadRequestException(e instanceof Error?e.message:'Invalid line items.');}
+  }
   const data=validateFields(key,raw);
   if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
   return data;
  }
  assertUpdateInput(key:ResourceKey,_a:Actor,body:unknown){
   const parsed=fieldInput.parse(body);if(!parsed.version)throw new BadRequestException('Record version is required.');
-  validateFields(key,parsed.data,true);
+  const raw={...parsed.data};
+  if(key==='change-orders'&&'lines' in raw){
+   try{normalizeLines(this.extractLines(raw));}
+   catch(e){throw new BadRequestException(e instanceof Error?e.message:'Invalid line items.');}
+  }
+  validateFields(key,raw,true);
   return parsed;
  }
  assertTransitionInput(body:unknown){
@@ -117,13 +128,13 @@ export class RecordService{
   const delegate=model(this.db,key);
   const [items,total]=await Promise.all([delegate.findMany({where,select:select(key),orderBy:{createdAt:'desc'},skip:offset,take:limit}),delegate.count({where})]);
   if(a.role==='WORKER'&&key==='projects')for(const item of items)delete item.contractValue;
-  if(key==='daily-logs')return {items:await this.withAuthorNames(items as Row[]),total,offset,limit};
+  if(key==='daily-logs'||key==='change-orders')return {items:await this.withAuthorNames(items as Row[]),total,offset,limit};
   return {items,total,offset,limit};
  }
  async one(tx:Tx,key:ResourceKey,a:Actor,id:string){
   const row=await model(tx,key).findFirst({where:{...await this.scope(tx,key,a),id},select:select(key)});
   if(!row)throw new NotFoundException('Record not found.');if(a.role==='WORKER'&&key==='projects')delete row.contractValue;
-  if(key==='daily-logs'){
+  if(key==='daily-logs'||key==='change-orders'){
    const [enriched]=await this.withAuthorNames([row as Row]);
    return enriched;
   }
@@ -220,7 +231,29 @@ export class RecordService{
    if(a.role==='WORKER'&&a.workerId)data.workerId=a.workerId;
    await this.maybeWeather(tx,a,data);
   }
+  if(key==='change-orders'){
+   const schedule=Math.round(Number(all.scheduleImpactDays??0));
+   if(!Number.isFinite(schedule)||schedule<0||schedule>3650)throw new BadRequestException('Schedule impact must be between 0 and 3650 days.');
+   data.scheduleImpactDays=schedule;
+  }
   return data;
+ }
+ private extractLines(data:Record<string,any>){
+  const linesRaw=data.lines;
+  delete data.lines;
+  return linesRaw;
+ }
+ private async approvedChangeOrderCents(tx:Tx,orgId:string,projectId:string,excludeId?:string){
+  const rows=await tx.changeOrder.findMany({
+   where:{orgId,projectId,status:'APPROVED',...(excludeId?{id:{not:excludeId}}:{})},
+   select:{priceTotalCents:true},
+  });
+  return rows.reduce((n,r)=>n+Number(r.priceTotalCents??0),0);
+ }
+ private async writeContractHistory(tx:Tx,a:Actor,projectId:string,changeOrderId:string,action:string,fromCents:number,toCents:number,note:string|null){
+  await tx.projectContractValueHistory.create({
+   data:{orgId:a.orgId,projectId,changeOrderId,actorId:a.id,actorName:a.name,action,fromCents,toCents,note},
+  });
  }
  async create(key:ResourceKey,a:Actor,body:unknown){
   const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
@@ -230,10 +263,15 @@ export class RecordService{
    if(!a.workerId)throw denied();
    if(key!=='daily-logs')raw.workerId=a.workerId;
   }
+  let lines:ChangeOrderLine[]|undefined;
+  if(key==='change-orders'){
+   try{lines=normalizeLines(this.extractLines(raw));}
+   catch(e){throw new BadRequestException(e instanceof Error?e.message:'Invalid line items.');}
+  }
   const data=validateFields(key,raw);
   if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
-  try{
-   return await this.db.$transaction(async tx=>{
+  const attempt=async():Promise<Row>=>{
+   return this.db.$transaction(async tx=>{
     await this.validateRelations(tx,key,a,data);
     const resolved=await this.derived(tx,key,a,data);
     if(key==='purchase-orders'){
@@ -241,21 +279,49 @@ export class RecordService{
      resolved.poNumber=(last?.poNumber??0)+1;
     }
     if(key==='daily-logs'&&!resolved.photos)resolved.photos=[];
+    if(key==='change-orders'&&lines){
+     const totals=summarizeLines(lines);
+     resolved.lines=lines;
+     resolved.costTotalCents=totals.costTotalCents;
+     resolved.priceTotalCents=totals.priceTotalCents;
+     if(!resolved.attachments)resolved.attachments=[];
+     const last=await tx.changeOrder.findFirst({where:{orgId:a.orgId,projectId:String(resolved.projectId)},orderBy:{coNumber:'desc'},select:{coNumber:true}});
+     resolved.coNumber=nextCoNumber(last?.coNumber);
+    }
     const row=await model(tx,key).create({data:{...resolved,orgId:a.orgId,createdBy:a.id},select:select(key)});
     await this.audit(tx,a,key,row.id,'CREATE');
     await this.workflowEvent(tx,a,key,row.id,'CREATE',null,String(row.status??'DRAFT'),null);
     return row;
    });
+  };
+  try{
+   return await attempt();
   }catch(e){
    if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='daily-logs'){
     throw new ConflictException('A daily log already exists for this project and date.');
+   }
+   // Concurrent CO numbering: retry once with a fresh max+1 inside a new transaction.
+   if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'&&key==='change-orders'){
+    try{return await attempt();}
+    catch(e2){
+     if(e2 instanceof Prisma.PrismaClientKnownRequestError&&e2.code==='P2002'){
+      throw new ConflictException('Could not allocate a unique change order number. Retry.');
+     }
+     throw e2;
+    }
    }
    throw e;
   }
  }
  async update(key:ResourceKey,a:Actor,id:string,body:unknown){
   const parsed=fieldInput.parse(body);if(!parsed.version)throw new BadRequestException('Record version is required.');
-  const data=validateFields(key,parsed.data,true);
+  const raw={...parsed.data};
+  let lines:ChangeOrderLine[]|undefined;
+  if(key==='change-orders'&&'lines' in raw){
+   try{lines=normalizeLines(this.extractLines(raw));}
+   catch(e){throw new BadRequestException(e instanceof Error?e.message:'Invalid line items.');}
+  }else if(key==='change-orders'){delete raw.lines;}
+  const data=validateFields(key,raw,true);
   return this.db.$transaction(async tx=>{
    const old=await this.one(tx,key,a,id);
    if(old.version!==parsed.version)throw new ConflictException('This record was edited elsewhere. Refresh and try again.');
@@ -266,6 +332,12 @@ export class RecordService{
     if(lock&&!['DRAFT','RETURNED'].includes(String(old.status)))throw new ConflictException(lock);
     if(!['DRAFT','RETURNED'].includes(String(old.status)))throw new ConflictException('Submitted, approved or closed daily logs are locked.');
    }
+   if(key==='change-orders'){
+    const lock=assertMutableChangeOrder(String(old.status));
+    if(lock)throw new ConflictException(lock);
+    if(String(old.status)!=='DRAFT')throw new ConflictException('Only draft change orders can be edited.');
+    delete (data as any).coNumber;delete (data as any).projectId;
+   }
    if(a.role==='WORKER'){
     if(resources[key].worker==='create'||resources[key].worker==='project'){delete data.workerId;if(key==='timesheets')delete data.rate;}
     else if(['tasks','work-orders'].includes(key)){
@@ -274,6 +346,12 @@ export class RecordService{
    }
    await this.validateRelations(tx,key,a,{...old,...data},id);
    const resolved=await this.derived(tx,key,a,data,old);
+   if(key==='change-orders'&&lines){
+    const totals=summarizeLines(lines);
+    resolved.lines=lines;
+    resolved.costTotalCents=totals.costTotalCents;
+    resolved.priceTotalCents=totals.priceTotalCents;
+   }
    const changed=await model(tx,key).updateMany({where:{id,orgId:a.orgId,version:old.version},data:{...resolved,version:{increment:1}}});
    if(changed.count!==1)throw new ConflictException('Record changed. Refresh and try again.');
    await this.audit(tx,a,key,id,'UPDATE',{fields:Object.keys(data)});return this.one(tx,key,a,id);
@@ -289,6 +367,9 @@ export class RecordService{
     throw new ConflictException('This status change is not available.');
    }
    const noteErr=requireReturnNote(p.status,p.note);if(noteErr)throw new BadRequestException(noteErr);
+   if(key==='change-orders'){
+    const reasonErr=requireRejectOrVoidNote(p.status,p.note);if(reasonErr)throw new BadRequestException(reasonErr);
+   }
    if(key==='daily-logs'){
     const reopenErr=requireReopenNote(String(old.status),p.status,p.note);if(reopenErr)throw new BadRequestException(reopenErr);
     const sig=p.supervisorSignature??old.supervisorSignature;
@@ -300,6 +381,17 @@ export class RecordService{
    if(p.status==='APPROVED'){
     if(a.workerId&&old.workerId===a.workerId)throw denied();
     update.approvedAt=new Date();update.approvedBy=a.id;
+   }
+   if(key==='change-orders'&&(p.status==='APPROVED'||(p.status==='VOID'&&String(old.status)==='APPROVED'))){
+    const project=await tx.project.findUnique({where:{id_orgId:{id:String(old.projectId),orgId:a.orgId}},select:{contractValue:true}});
+    if(!project)throw new NotFoundException('Project not found.');
+    const otherApproved=await this.approvedChangeOrderCents(tx,a.orgId,String(old.projectId),id);
+    const thisAmount=Number(old.priceTotalCents??0);
+    const fromCents=revisedContractCents(Number(project.contractValue),otherApproved+(String(old.status)==='APPROVED'?thisAmount:0));
+    const toCents=p.status==='APPROVED'
+     ?revisedContractCents(Number(project.contractValue),otherApproved+thisAmount)
+     :revisedContractCents(Number(project.contractValue),otherApproved);
+    await this.writeContractHistory(tx,a,String(old.projectId),id,p.status==='APPROVED'?'APPROVE_CO':'VOID_CO',fromCents,toCents,typeof p.note==='string'?p.note.trim():null);
    }
    if(key==='safety'&&p.status==='SUBMITTED'){
     if(!old.acknowledged||!old.inspection||!old.hazards?.trim()||!old.controls?.trim())throw new BadRequestException('Complete hazards, controls, inspections and acknowledgement before signing.');
@@ -423,6 +515,72 @@ export class RecordService{
    return this.one(tx,'daily-logs',a,id);
   });
  }
+ async changeOrderPdf(a:Actor,id:string,res:Response){
+  const row=await this.one(this.db,'change-orders',a,id);
+  const project=await this.db.project.findUnique({where:{id_orgId:{id:String(row.projectId),orgId:a.orgId}},select:{name:true,code:true}});
+  const author=await this.db.user.findUnique({where:{id:String(row.createdBy)},select:{name:true,email:true}});
+  const lines=Array.isArray(row.lines)?row.lines as ChangeOrderLine[]:[];
+  const pdf=await buildChangeOrderPdf({
+   number:Number(row.coNumber??0),
+   title:String(row.title),
+   description:row.description,
+   projectName:project?.name??'Project',
+   projectCode:project?.code??'',
+   status:String(row.status),
+   scheduleImpactDays:Number(row.scheduleImpactDays??0),
+   lines,
+   costTotalCents:Number(row.costTotalCents??0),
+   priceTotalCents:Number(row.priceTotalCents??0),
+   authorName:author?.name??author?.email??null,
+   decisionNote:row.decisionNote,
+  });
+  await this.db.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:'change-orders',recordId:id,action:'EXPORT_PDF'}});
+  res.setHeader('Content-Type','application/pdf');
+  res.setHeader('Content-Disposition',`attachment; filename="${formatCoNumber(Number(row.coNumber))}.pdf"`);
+  res.send(pdf);
+ }
+ async attachChangeOrderFile(a:Actor,id:string,body:unknown){
+  const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version,caption:z.string().trim().max(240).optional()}).strict().parse(body);
+  const bytes=Buffer.from(p.base64,'base64');
+  const valid=p.mimeType==='application/pdf'?bytes.subarray(0,5).toString()==='%PDF-':p.mimeType==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):p.mimeType==='image/jpeg'?bytes[0]===255&&bytes[1]===216:bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
+  if(!valid||bytes.length>5*1024*1024)throw new BadRequestException('Choose a valid PDF, JPEG, PNG or WebP file, up to 5 MB.');
+  return this.db.$transaction(async tx=>{
+   const old=await this.one(tx,'change-orders',a,id);
+   if(old.version!==p.version)throw new ConflictException('Record changed.');
+   if(String(old.status)!=='DRAFT')throw new ConflictException('Attachments can only be added to draft change orders.');
+   const caption=p.caption??'';
+   const doc=await tx.document.create({
+    data:{orgId:a.orgId,createdBy:a.id,projectId:String(old.projectId),name:'Change order '+formatCoNumber(Number(old.coNumber))+(caption?': '+caption:''),kind:p.mimeType==='application/pdf'?'Report':'Photo',fileName:p.fileName.replace(/[^\w. -]/g,'_'),mimeType:p.mimeType,attachment:new Uint8Array(bytes),notes:caption||null},
+    select:{id:true,fileName:true},
+   });
+   const attachments=[...(Array.isArray(old.attachments)?old.attachments as object[]:[]),{documentId:doc.id,fileName:doc.fileName,caption,mimeType:p.mimeType}];
+   const changed=await tx.changeOrder.updateMany({where:{id,orgId:a.orgId,version:old.version},data:{attachments:attachments as Prisma.InputJsonValue,version:{increment:1}}});
+   if(changed.count!==1)throw new ConflictException('Record changed.');
+   await this.audit(tx,a,'change-orders',id,'ATTACHMENT',{documentId:doc.id});
+   return this.one(tx,'change-orders',a,id);
+  });
+ }
+ async projectContract(a:Actor,projectId:string){
+  if(a.role==='WORKER')throw denied();
+  const project=await this.db.project.findFirst({where:{id:projectId,orgId:a.orgId},select:{id:true,name:true,code:true,contractValue:true}});
+  if(!project)throw new NotFoundException('Project not found.');
+  const approved=await this.db.changeOrder.findMany({where:{orgId:a.orgId,projectId,status:'APPROVED'},select:{id:true,coNumber:true,title:true,priceTotalCents:true,scheduleImpactDays:true,approvedAt:true},orderBy:{coNumber:'asc'}});
+  const approvedCents=approved.reduce((n,r)=>n+Number(r.priceTotalCents??0),0);
+  const originalCents=Math.round(Number(project.contractValue)*100);
+  const history=await this.db.projectContractValueHistory.findMany({where:{orgId:a.orgId,projectId},orderBy:{createdAt:'asc'},take:200});
+  return {
+   projectId:project.id,
+   projectName:project.name,
+   projectCode:project.code,
+   originalContractValue:Number(project.contractValue),
+   originalCents,
+   approvedChangeOrdersCents:approvedCents,
+   revisedCents:originalCents+approvedCents,
+   revisedContractValue:(originalCents+approvedCents)/100,
+   approvedChangeOrders:approved.map(r=>({...r,coLabel:formatCoNumber(r.coNumber),priceTotalCents:Number(r.priceTotalCents)})),
+   history:history.map(h=>({...h,fromCents:Number(h.fromCents),toCents:Number(h.toCents),coLabel:h.changeOrderId?undefined:undefined})),
+  };
+ }
  async upload(a:Actor,id:string,body:unknown){
   const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version}).strict().parse(body);
   const bytes=Buffer.from(p.base64,'base64');
@@ -451,12 +609,14 @@ export class RecordController{
   if(!projectId)throw new BadRequestException('projectId is required.');
   return this.service.weatherPreview(r.actor,projectId);
  }
+ @Get('projects/:id/contract') projectContract(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.projectContract(r.actor,id);}
  @Get(':resource') list(@Req()r:AuthedRequest,@Param('resource')k:string,@Query('offset')offset='0',@Query('limit')limit='100'){
   return this.service.list(keyOf(k),r.actor,z.coerce.number().int().min(0).max(100000).parse(offset),z.coerce.number().int().min(1).max(200).parse(limit));
  }
  @Get(':resource/options') options(@Req()r:AuthedRequest,@Param('resource')k:string){return this.service.formOptions(keyOf(k),r.actor);}
  @Get(':resource/:id/history') history(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.history(keyOf(k),r.actor,id);}
  @Get('daily-logs/:id/pdf') pdf(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.pdf(r.actor,id,res);}
+ @Get('change-orders/:id/pdf') changeOrderPdf(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.changeOrderPdf(r.actor,id,res);}
  @Get(':resource/:id') one(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.get(keyOf(k),r.actor,id);}
  @Post(':resource') async create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertCreateInput(key,r.actor,body);
@@ -476,6 +636,9 @@ export class RecordController{
  @Post('daily-logs/:id/refresh-labour') refreshLabour(@Req()r:AuthedRequest,@Param('id')id:string){return this.service.refreshLabour(r.actor,id);}
  @Post('daily-logs/:id/photo') async photo(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){
   return this.service.withIdempotency(r,'POST','/records/daily-logs/'+id+'/photo',async()=>this.service.attachPhoto(r.actor,id,body));
+ }
+ @Post('change-orders/:id/attachment') async changeOrderAttachment(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){
+  return this.service.withIdempotency(r,'POST','/records/change-orders/'+id+'/attachment',async()=>this.service.attachChangeOrderFile(r.actor,id,body));
  }
  @Post('documents/:id/attachment') upload(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){return this.service.upload(r.actor,id,body);}
  @Get('documents/:id/attachment') download(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.download(r.actor,id,res);}

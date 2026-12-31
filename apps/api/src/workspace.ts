@@ -21,7 +21,7 @@ export class WorkspaceController{
   const today=date(new Date());
   const weekStart=new Date();weekStart.setUTCDate(weekStart.getUTCDate()-((weekStart.getUTCDay()+6)%7));
   const since=date(weekStart);
-  const [projects,workers,timesheets,tasks,safety,progress,orders,materials]=await Promise.all([
+  const [projects,workers,timesheets,tasks,safety,progress,orders,materials,changeOrders]=await Promise.all([
    this.db.project.findMany({where:projectWhere,select:{id:true,name:true,code:true,city:true,province:true,status:true,contractValue:true}}),
    worker?Promise.resolve(a.workerId?1:0):this.db.worker.count({where:{orgId,status:'ACTIVE'}}),
    this.db.timesheet.findMany({where:{...ownWhere,workDate:{gte:since,lte:today}},select:{id:true,workerId:true,projectId:true,workDate:true,hours:true,amountCents:true,status:true,payMode:true}}),
@@ -30,17 +30,21 @@ export class WorkspaceController{
    worker?Promise.resolve([]):this.db.progressRecord.findMany({where:{orgId},orderBy:[{workDate:'desc'},{createdAt:'desc'}],select:{projectId:true,locationId:true,trade:true,unit:true,targetQty:true,completedQty:true}}),
    worker?Promise.resolve([]):this.db.purchaseOrder.findMany({where:{orgId},select:{projectId:true,status:true,amountCents:true}}),
    worker?Promise.resolve([]):this.db.materialUsage.findMany({where:{orgId},select:{projectId:true,amountCents:true}}),
+   worker?Promise.resolve([]):this.db.changeOrder.findMany({where:{orgId},select:{projectId:true,status:true,priceTotalCents:true}}),
   ]);
   const current=progress.filter((p,i)=>progress.findIndex(o=>o.projectId===p.projectId&&o.locationId===p.locationId&&o.trade===p.trade&&o.unit===p.unit)===i);
   const summary=projects.map(p=>{
    const items=current.filter(x=>x.projectId===p.id&&Number(x.targetQty)>0);
    const percentage=items.length?Math.round(items.reduce((n,x)=>n+Number(x.completedQty)/Number(x.targetQty)*100,0)/items.length):0;
-   return {...p,contractValue:worker?undefined:p.contractValue,percentage,hasProgress:items.length>0,labourCents:sum(timesheets.filter(x=>x.projectId===p.id&&x.status==='APPROVED')),materialCents:sum(materials.filter(x=>x.projectId===p.id)),committedCents:sum(orders.filter(x=>x.projectId===p.id&&['APPROVED','ORDERED','PART_RECEIVED','RECEIVED'].includes(x.status)))};
+   const approvedCoCents=changeOrders.filter(x=>x.projectId===p.id&&x.status==='APPROVED').reduce((n,x)=>n+Number(x.priceTotalCents??0),0);
+   return {...p,contractValue:worker?undefined:p.contractValue,revisedContractCents:worker?undefined:Math.round(Number(p.contractValue)*100)+approvedCoCents,percentage,hasProgress:items.length>0,labourCents:sum(timesheets.filter(x=>x.projectId===p.id&&x.status==='APPROVED')),materialCents:sum(materials.filter(x=>x.projectId===p.id)),committedCents:sum(orders.filter(x=>x.projectId===p.id&&['APPROVED','ORDERED','PART_RECEIVED','RECEIVED'].includes(x.status)))};
   });
   const approved=timesheets.filter(x=>x.status==='APPROVED');
   const activeTasks=tasks.filter(x=>['OPEN','IN_PROGRESS'].includes(x.status));
   const daily=Array.from({length:7},(_,i)=>{const d=new Date(weekStart);d.setUTCDate(d.getUTCDate()+i);const day=date(d);return {day,cents:sum(approved.filter(x=>x.workDate===day))};});
-  return {today,since,worker,projectCount:projects.filter(x=>x.status==='ACTIVE').length,workers,approvedCents:sum(approved),hours:timesheets.reduce((v,t)=>v+Number(t.hours),0),pending:timesheets.filter(t=>t.status==='SUBMITTED').length,ordersPending:orders.filter(t=>t.status==='SUBMITTED').length,safetySigned:safety.filter(s=>s.signedAt).length,openTasks:activeTasks.length,overdue:activeTasks.filter(t=>t.dueDate<today).length,projects:summary,tasks:activeTasks.slice(0,8),daily};
+  const changeOrdersPending=changeOrders.filter(t=>t.status==='SUBMITTED').length;
+  const changeOrdersApprovedCents=changeOrders.filter(t=>t.status==='APPROVED').reduce((n,x)=>n+Number(x.priceTotalCents??0),0);
+  return {today,since,worker,projectCount:projects.filter(x=>x.status==='ACTIVE').length,workers,approvedCents:sum(approved),hours:timesheets.reduce((v,t)=>v+Number(t.hours),0),pending:timesheets.filter(t=>t.status==='SUBMITTED').length,ordersPending:orders.filter(t=>t.status==='SUBMITTED').length,changeOrdersPending,changeOrdersApprovedCents,safetySigned:safety.filter(s=>s.signedAt).length,openTasks:activeTasks.length,overdue:activeTasks.filter(t=>t.dueDate<today).length,projects:summary,tasks:activeTasks.slice(0,8),daily};
  }
  @Get('settings')
  settings(@Req()r:AuthedRequest){return r.actor.organisation;}
@@ -96,15 +100,24 @@ export class WorkspaceController{
  async approvals(@Req()r:AuthedRequest){
   requireManager(r.actor);
   const orgId=r.actor.orgId;
-  const [timesheets,purchaseOrders,safety,dailyLogs]=await Promise.all([
-   this.db.timesheet.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,workerId:true,projectId:true,workDate:true,payMode:true,hours:true,quantity:true,amountCents:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
-   this.db.purchaseOrder.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,poNumber:true,projectId:true,supplierId:true,materialId:true,requiredDate:true,quantity:true,amountCents:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
-   this.db.safetyAssessment.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,workerId:true,workDate:true,activity:true,risk:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
-   this.db.dailyLog.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,locationId:true,workDate:true,weatherSource:true,weatherSummary:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
+  const [timesheets,purchaseOrders,safety,dailyLogs,changeOrders]=await Promise.all([
+   this.db.timesheet.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,workerId:true,projectId:true,workDate:true,payMode:true,hours:true,quantity:true,amountCents:true,status:true,createdAt:true,createdBy:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.purchaseOrder.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,poNumber:true,projectId:true,supplierId:true,materialId:true,requiredDate:true,quantity:true,amountCents:true,status:true,createdAt:true,createdBy:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.safetyAssessment.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,workerId:true,workDate:true,activity:true,risk:true,status:true,createdAt:true,createdBy:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.dailyLog.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,locationId:true,workDate:true,weatherSource:true,weatherSummary:true,status:true,createdAt:true,createdBy:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.changeOrder.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,coNumber:true,title:true,priceTotalCents:true,scheduleImpactDays:true,status:true,createdAt:true,createdBy:true},orderBy:{createdAt:'asc'},take:200}),
   ]);
+  const authorIds=[...new Set([...timesheets,...purchaseOrders,...safety,...dailyLogs,...changeOrders].map(r=>r.createdBy).filter(Boolean))];
+  const authors=authorIds.length?await this.db.user.findMany({where:{id:{in:authorIds}},select:{id:true,name:true,email:true}}):[];
+  const byId=new Map(authors.map(u=>[u.id,u.name||u.email||null]));
+  const withAuthor=<T extends {createdBy:string}>(rows:T[])=>rows.map(r=>({...r,authorName:byId.get(r.createdBy)??null}));
   return {
-   counts:{timesheets:timesheets.length,purchaseOrders:purchaseOrders.length,safety:safety.length,dailyLogs:dailyLogs.length},
-   timesheets,purchaseOrders,safety,dailyLogs,
+   counts:{timesheets:timesheets.length,purchaseOrders:purchaseOrders.length,safety:safety.length,dailyLogs:dailyLogs.length,changeOrders:changeOrders.length},
+   timesheets:withAuthor(timesheets),
+   purchaseOrders:withAuthor(purchaseOrders),
+   safety:withAuthor(safety),
+   dailyLogs:withAuthor(dailyLogs),
+   changeOrders:withAuthor(changeOrders),
   };
  }
 

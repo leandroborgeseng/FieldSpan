@@ -86,7 +86,7 @@ export function DataTable({listKey,columns,rows,renderCell,hrefFor,selectable,se
             </button>
           </th>;
         })}
-        {rowActions&&<th className="col-actions" aria-label={t('table.actions')}/>}
+        {rowActions&&<th className="col-actions" aria-label={t('table.actions')}><span className="sr-only">{t('table.actions')}</span></th>}
       </tr></thead>
       <tbody>
         {sorted.map(row=>{

@@ -43,6 +43,16 @@ test('daily log list columns include author for desktop DataTable',()=>{
  assert.ok(resources['daily-logs'].columns.includes('workDate'));
  assert.equal(resources['daily-logs'].fields.some(f=>f.key==='authorName'),false);
 });
+test('change order workflow: managers approve/reject/void; workers denied',()=>{
+ assert.equal(mayTransition('change-orders','DRAFT','SUBMITTED','MANAGER'),true);
+ assert.equal(mayTransition('change-orders','SUBMITTED','APPROVED','MANAGER'),true);
+ assert.equal(mayTransition('change-orders','SUBMITTED','REJECTED','MANAGER'),true);
+ assert.equal(mayTransition('change-orders','APPROVED','VOID','ADMIN'),true);
+ assert.equal(mayTransition('change-orders','SUBMITTED','APPROVED','WORKER'),false);
+ assert.ok(resources['change-orders'].columns.includes('coNumber'));
+ assert.ok(resources['change-orders'].columns.includes('authorName'));
+ assert.ok(resources['change-orders'].statuses?.includes('VOID'));
+});
 test('reject overposting, impossible dates and invalid quantities',()=>{
  assert.throws(()=>validateFields('timesheets',{orgId:'other'},true));
  assert.throws(()=>validateFields('timesheets',{workDate:'2026-02-31'},true));

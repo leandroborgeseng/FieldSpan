@@ -23,12 +23,13 @@ export function summarizeBatch(results:BatchItemResult[]){
   return {total:results.length,ok,failed,results};
 }
 
-export function approvalTabs(counts:{timesheets:number;purchaseOrders:number;safety:number;dailyLogs?:number}){
+export function approvalTabs(counts:{timesheets:number;purchaseOrders:number;safety:number;dailyLogs?:number;changeOrders?:number}){
   return [
     {key:'timesheets' as const,label:'Timesheets',count:counts.timesheets},
     {key:'purchase-orders' as const,label:'Purchase orders',count:counts.purchaseOrders},
     {key:'safety' as const,label:'JHAs',count:counts.safety},
     {key:'daily-logs' as const,label:'Daily logs',count:counts.dailyLogs??0},
+    {key:'change-orders' as const,label:'Change orders',count:counts.changeOrders??0},
   ];
 }
 

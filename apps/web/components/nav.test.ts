@@ -27,6 +27,8 @@ test('more sheet maps modules by role without exceeding office/field/account gro
   assert.ok(admin.some(i=>i.path==='/users'));
   assert.ok(admin.some(i=>i.path==='/finance'));
   assert.ok(admin.some(i=>i.path==='/daily-logs'));
+  assert.ok(admin.some(i=>i.path==='/change-orders'));
+  assert.ok(!worker.some(i=>i.path==='/change-orders'));
   assert.ok(admin.every(i=>['field','office','account'].includes(i.group)));
 });
 
@@ -35,5 +37,6 @@ test('page titles resolve for primary modules',()=>{
   assert.equal(pageTitleKey('/site'),'nav.site');
   assert.equal(pageTitleKey('/safety/new'),'nav.safety');
   assert.equal(pageTitleKey('/daily-logs/new'),'nav.dailyLogs');
+  assert.equal(pageTitleKey('/change-orders'),'nav.changeOrders');
   assert.equal(pageTitleKey('/more'),'nav.more');
 });

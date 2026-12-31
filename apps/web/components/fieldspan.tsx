@@ -28,7 +28,7 @@ type NavItem={label:string;labelKey?:string;path:string;icon:typeof LayoutDashbo
 const managers=['ADMIN','MANAGER'];const admins=['ADMIN'];
 const nav:NavItem[]=[
  {label:'Overview',labelKey:'nav.overview',path:'/',icon:LayoutDashboard,children:[{label:'Site operations',labelKey:'nav.site',path:'/site'}]},
- {label:'Projects',labelKey:'nav.projects',path:'/projects',icon:Building2,children:[{label:'Project schedule',labelKey:'nav.schedule',path:'/schedule'},{label:'Buildings, floors & units',labelKey:'nav.locations',path:'/locations'},{label:'Builders & clients',labelKey:'nav.clients',path:'/clients',roles:managers}]},
+ {label:'Projects',labelKey:'nav.projects',path:'/projects',icon:Building2,children:[{label:'Project schedule',labelKey:'nav.schedule',path:'/schedule'},{label:'Buildings, floors & units',labelKey:'nav.locations',path:'/locations'},{label:'Builders & clients',labelKey:'nav.clients',path:'/clients',roles:managers},{label:'Change orders',labelKey:'nav.changeOrders',path:'/change-orders',roles:managers}]},
  {label:'Workforce',labelKey:'nav.workforce',path:'/workers',icon:Users,roles:managers,children:[{label:'Crews',labelKey:'nav.crews',path:'/crews'},{label:'Assignments',labelKey:'nav.assignments',path:'/assignments'},{label:'Qualifications',labelKey:'nav.qualifications',path:'/qualifications'}]},
  {label:'Timesheets',labelKey:'nav.timesheets',path:'/timesheets',icon:Clock3,children:[{label:'Weekly summary',labelKey:'nav.weekly',path:'/weekly'},{label:'Approval queue',labelKey:'nav.approvals',path:'/approvals',roles:managers}]},
  {label:'Tasks & planning',labelKey:'nav.tasks',path:'/tasks',icon:ClipboardList,children:[{label:'Task board',labelKey:'nav.board',path:'/board'},{label:'Work calendar',labelKey:'nav.calendar',path:'/calendar'},{label:'Work orders',labelKey:'nav.workOrders',path:'/work-orders'}]},
@@ -54,7 +54,7 @@ function crumbFor(path:string,t:(k:string)=>string):{href?:string;label:string}[
   'material-usage':'nav.materialUsage','purchase-orders':'nav.procurement',suppliers:'nav.suppliers',safety:'nav.safety',incidents:'nav.incidents',
   progress:'nav.progress',finance:'nav.financials',documents:'nav.documents',insights:'nav.insights',settings:'nav.settings',users:'nav.users',
   audit:'nav.audit',schedule:'nav.schedule',locations:'nav.locations',clients:'nav.clients',crews:'nav.crews',assignments:'nav.assignments',
-  qualifications:'nav.qualifications','daily-logs':'nav.dailyLogs',
+  qualifications:'nav.qualifications','daily-logs':'nav.dailyLogs','change-orders':'nav.changeOrders',
  };
  if(root==='approvals'){crumbs.push({href:'/timesheets',label:t('nav.timesheets')},{label:t('nav.approvals')});return crumbs;}
  if(map[root]){
@@ -208,7 +208,7 @@ export function Fieldspan(){
    else if(root==='calendar')page=<CalendarPage/>;
    else if(root==='schedule')page=<SchedulePage/>;
    else if(root==='board')page=<RecordList key="board" resource="tasks" actor={actor} defaultBoard/>;
-   else if(isResource(root)&&(manager||resources[root].worker||root==='workers'||root==='daily-logs'))page=parts[1]?<RecordEditor key={path} resource={root} id={parts[1]==='new'?null:parts[1]} actor={actor}/>:<RecordList key={root} resource={root} actor={actor}/>;
+   else if(isResource(root)&&(manager||resources[root].worker||root==='workers'||root==='daily-logs'||root==='change-orders'))page=parts[1]?<RecordEditor key={path} resource={root} id={parts[1]==='new'?null:parts[1]} actor={actor}/>:<RecordList key={root} resource={root} actor={actor}/>;
    else if(root)page=<Empty title="Page not found" description="This page does not exist." action={<Button asChild variant="outline"><Link href="/">Back to Overview</Link></Button>}/>;
    else page=<Empty title="Page unavailable" description="This page is not available to your account."/>;
    return <Shell actor={actor} onLogout={logout}><ErrorBox error={error}/>{page}</Shell>;

@@ -54,6 +54,11 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
       title=longDate(String(r.workDate));line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
       const author=r.authorName?String(r.authorName):(r.createdBy?String(r.createdBy):'');
       line3=(author?author+' · ':'')+(r.weatherSummary?String(r.weatherSummary):String(r.weatherSource||'Weather'))+(Array.isArray(r.labourSnapshot)?' · '+r.labourSnapshot.length+' labour':'');
+    }else if(resource==='change-orders'){
+      const num=typeof r.coNumber==='number'?'CO-'+String(r.coNumber).padStart(3,'0'):'CO';
+      title=num+' · '+String(r.title||'');line2=refLabel(options,'projectId',r.projectId);
+      const author=r.authorName?String(r.authorName):'';
+      line3=(author?author+' · ':'')+cad(Number(r.priceTotalCents||0))+(r.scheduleImpactDays!=null?' · '+Number(r.scheduleImpactDays)+' d':'');
     }else if(resource==='projects'){
       title=String(r.name);line2=String(r.code)+' · '+String(r.city);line3=r.manager?String(r.manager):'';
     }else if(resource==='workers'){

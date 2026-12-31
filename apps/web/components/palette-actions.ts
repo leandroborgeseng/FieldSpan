@@ -27,9 +27,11 @@ export function defaultPaletteActions(role:'ADMIN'|'MANAGER'|'WORKER'):PaletteAc
     items.splice(3,0,{id:'nav-approvals',label:'Go to Approvals',group:'Navigate',keywords:'queue pending',href:'/approvals'});
     items.push(
       {id:'nav-po',label:'Go to Purchase orders',group:'Navigate',keywords:'procurement',href:'/purchase-orders'},
+      {id:'nav-change-orders',label:'Go to Change orders',group:'Navigate',keywords:'co contract variation',href:'/change-orders'},
       {id:'nav-finance',label:'Go to Financials',group:'Navigate',href:'/finance'},
       {id:'nav-insights',label:'Go to Insights',group:'Navigate',href:'/insights'},
       {id:'create-po',label:'New purchase order',group:'Create',href:'/purchase-orders/new'},
+      {id:'create-change-order',label:'New change order',group:'Create',keywords:'co draft',href:'/change-orders/new'},
       {id:'approve-queue',label:'Open approval queue',group:'Approvals',href:'/approvals'},
     );
   }
