@@ -58,7 +58,7 @@ export function ShortcutsMap({open,onClose}:{open:boolean;onClose:()=>void}){
     ['Ctrl / ⌘ K',t('shortcut.palette')],
     ['?',t('shortcut.map')],
     ['Esc',t('shortcut.esc')],
-    ['g then o / t / p / a',t('shortcut.goto')],
+    [t('shortcut.gotoKeys'),t('shortcut.goto')],
   ];
   return <div className="cmdk-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
     <div className="cmdk shortcuts-map" role="dialog" aria-modal="true" aria-label={t('shortcut.title')}>

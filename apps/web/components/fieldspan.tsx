@@ -10,7 +10,7 @@ import {RecordList,RecordEditor,ApprovalsPage} from './record-pages';
 import {OverviewPage,FinancePage,SettingsPage,UsersPage,AuditPage,SummaryPage,CalendarPage,SchedulePage,SiteOperationsPage} from './workspace-pages';
 import {JobCostingPage} from './job-costing-page';
 import {bottomNavFor,moreItemsFor,pageTitleKey} from './nav';
-import {I18nProvider,useI18n} from './i18n';
+import {I18nProvider,useI18n,statusLabel} from './i18n';
 import {LanguageSelect} from './language-select';
 import {ConnectionChip} from './offline/status';
 import {clearUserOfflineData,listOutbox,updateOutbox} from './offline/db';
@@ -77,7 +77,7 @@ function Login({onLogin}:{onLogin:()=>Promise<void>}){
 }
 
 function MorePage({actor,onLogout}:{actor:Actor;onLogout:()=>void}){
- const {t}=useI18n();
+ const {t,locale}=useI18n();
  const router=useRouter();
  const [q,setQ]=useState('');
  const [queue,setQueue]=useState<Awaited<ReturnType<typeof listOutbox>>>([]);
@@ -87,10 +87,10 @@ function MorePage({actor,onLogout}:{actor:Actor;onLogout:()=>void}){
  useEffect(()=>{listOutbox().then(setQueue).catch(()=>setQueue([]));const u=subscribeSync(()=>{listOutbox().then(setQueue).catch(()=>{});});return ()=>{u();};},[]);
  const items=moreItemsFor(actor.role).filter(i=>!q||t(i.labelKey).toLowerCase().includes(q.toLowerCase()));
  const groups=['field','office','account'] as const;
- return <div className="more-page"><div className="page-heading"><div><h1>{t('nav.more')}</h1><p>{actor.name} · {human(actor.role)}</p></div></div>
+ return <div className="more-page"><div className="page-heading"><div><h1>{t('nav.more')}</h1><p>{actor.name} · {statusLabel(actor.role,locale)}</p></div></div>
   <div className="search"><Search size={18}/><input value={q} onChange={e=>setQ(e.target.value)} placeholder={t('more.search')} aria-label={t('more.search')}/></div>
   {queue.length>0&&<section className="panel"><div className="panel-heading"><div><h2>{t('more.syncQueue')}</h2></div><Button size="sm" variant="outline" onClick={()=>void flushOutbox().then(()=>listOutbox().then(setQueue))}>{t('sync.now')}</Button></div>
-   <ul className="mobile-card-list" style={{display:'flex'}}>{queue.map(item=><li key={item.id} className="mobile-card"><div className="mobile-card-row1"><strong>{item.resource} · {item.op}</strong><span className={'sync-badge '+item.status}>{item.status}</span></div>
+   <ul className="mobile-card-list" style={{display:'flex'}}>{queue.map(item=><li key={item.id} className="mobile-card"><div className="mobile-card-row1"><strong>{statusLabel(item.resource,locale)} · {item.op}</strong><span className={'sync-badge '+item.status}>{item.status}</span></div>
     {item.status==='conflict'&&<div className="field-actions"><Button size="sm" onClick={()=>void resolveConflict(item.id,'keep').then(()=>listOutbox().then(setQueue))}>{t('conflict.keep')}</Button><Button size="sm" variant="outline" onClick={()=>void resolveConflict(item.id,'server').then(()=>listOutbox().then(setQueue))}>{t('conflict.useServer')}</Button><Button size="sm" variant="ghost" onClick={()=>void resolveConflict(item.id,'duplicate').then(()=>listOutbox().then(setQueue))}>{t('conflict.duplicate')}</Button></div>}
     {item.status==='failed'&&<div className="field-actions"><Button size="sm" onClick={()=>void updateOutbox(item.id,{status:'pending',lastError:undefined}).then(()=>flushOutbox()).then(()=>listOutbox().then(setQueue))}>{t('sync.retry')}</Button></div>}
     {item.lastError&&<small className="muted">{item.lastError}</small>}</li>)}</ul></section>}
@@ -101,7 +101,7 @@ function MorePage({actor,onLogout}:{actor:Actor;onLogout:()=>void}){
 }
 
 function Shell({actor,children,onLogout}:{actor:Actor;children:React.ReactNode;onLogout:()=>void}){
- const path=usePathname();const {t}=useI18n();
+ const path=usePathname();const {t,locale}=useI18n();
  const [mobile,setMobile]=useState(false);const [collapsed,setCollapsed]=useState(false);
  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
  const [paletteOpen,setPaletteOpen]=useState(false);
@@ -139,7 +139,7 @@ function Shell({actor,children,onLogout}:{actor:Actor;children:React.ReactNode;o
    <div className="sidebar-brand"><Link href="/" aria-label={t('aria.home')}><Logo light/></Link><button aria-label={t('aria.collapseNav')} className="collapse-button" onClick={()=>setCollapsed(v=>!v)}><PanelLeftClose size={19}/></button><button aria-label={t('aria.closeMenu')} className="mobile-close" onClick={()=>setMobile(false)}><X size={20}/></button></div>
    <div className="workspace-chip"><span className="workspace-avatar">{actor.organisation.name[0]}</span><span><b>{actor.organisation.name}</b><small>{t('aria.canadaCad')}</small></span></div>
    <div className="nav-scroll"><div className="nav-caption">{t('aria.workspace')}</div>{nav.filter(n=>allowed(n.roles)).map(n=>{const Icon=n.icon;const children=n.children?.filter(c=>allowed(c.roles))??[];const selected=active(n.path)||children.some(c=>active(c.path));const open=expanded[n.path]??selected;const label=n.labelKey?t(n.labelKey):n.label;return <div key={n.path} className="nav-group"><div className={'nav-line '+(selected?'nav-active':'')}><Link href={n.path} title={label}><Icon size={19}/><span>{label}</span></Link>{children.length>0&&<button aria-label={(open?t('aria.collapseNav')+' ':t('aria.expandNav')+' ')+label} onClick={()=>setExpanded(x=>({...x,[n.path]:!open}))}>{open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}</button>}</div>{children.length>0&&open&&!collapsed&&<div className="nav-sub">{children.map(c=><Link key={c.path} href={c.path} className={active(c.path)?'sub-active':''}>{c.labelKey?t(c.labelKey):c.label}</Link>)}</div>}</div>})}</div>
-   <div className="sidebar-footer"><div className="profile-avatar">{name}</div><div className="profile-text"><b>{actor.name}</b><small>{human(actor.role)}</small></div><button aria-label={t('aria.signOut')} title={t('more.signOut')} onClick={onLogout}><LogOut size={19}/></button></div>
+   <div className="sidebar-footer"><div className="profile-avatar">{name}</div><div className="profile-text"><b>{actor.name}</b><small>{statusLabel(actor.role,locale)}</small></div><button aria-label={t('aria.signOut')} title={t('more.signOut')} onClick={onLogout}><LogOut size={19}/></button></div>
   </aside>
   <div className="main-area">
    <header className="topbar">

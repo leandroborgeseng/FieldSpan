@@ -111,14 +111,31 @@ export function I18nProvider({children,initial,accountLocale}:{children:ReactNod
 
 export const useI18n=()=>useContext(Ctx);
 
+/** Display label for stored enums / units / audit actions / resource keys. DB values stay English. */
 export function statusLabel(status:string,locale:Locale){
-  const key='status.'+status;
-  const translated=translate(locale,key);
-  if(translated!==key)return translated;
-  const roleKey='role.'+status;
-  const role=translate(locale,roleKey);
-  if(role!==roleKey)return role;
-  return status.replaceAll('_',' ');
+  const raw=String(status??'');
+  if(!raw)return '';
+  const candidates=[
+    'status.'+raw,
+    'unit.'+raw,
+    'role.'+raw,
+    'resource.'+raw+'.title',
+    'resource.'+raw+'.singular',
+  ];
+  for(const key of candidates){
+    const translated=translate(locale,key);
+    if(translated!==key)return translated;
+  }
+  return raw.replaceAll('_',' ');
+}
+
+export function pluralLabel(locale:Locale,baseKey:string,n:number,vars?:Vars){
+  const tag=intlTag(locale);
+  const cat=new Intl.PluralRules(tag).select(Number(n));
+  const specific=baseKey+'_'+cat;
+  const translated=translate(locale,specific,{n,...vars});
+  if(translated!==specific)return translated;
+  return translate(locale,baseKey,{n,...vars});
 }
 
 export function resourceTitle(resource:string,locale:Locale,fallback:string){

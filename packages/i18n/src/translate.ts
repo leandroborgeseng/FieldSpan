@@ -27,6 +27,18 @@ export function translate(locale:AppLocale|string|null|undefined,key:string,vars
   return s;
 }
 
+/** Prefer `{base}_{one|other}` via Intl.PluralRules; fall back to `{base}`. */
+export function translatePlural(locale:AppLocale|string|null|undefined,baseKey:string,n:number,vars?:Vars):string{
+  const loc=normalizeLocale(locale)??(isAppLocale(locale)?locale:DEFAULT_LOCALE);
+  const tag=loc==='en'?'en-CA':loc;
+  const cat=new Intl.PluralRules(tag).select(Number(n));
+  const specific=baseKey+'_'+cat;
+  if((catalogs[loc]?.[specific]??catalogs[DEFAULT_LOCALE][specific])){
+    return translate(loc,specific,{n,...vars});
+  }
+  return translate(loc,baseKey,{n,...vars});
+}
+
 export function tFactory(locale:AppLocale){
   return (key:string,vars?:Vars)=>translate(locale,key,vars);
 }

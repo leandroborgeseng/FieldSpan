@@ -3,7 +3,7 @@ import Link from 'next/link';
 import {ChevronRight,CheckCircle2,Clock3,AlertTriangle,ArrowRight,Pencil} from 'lucide-react';
 import {cad,displayDate,type ResourceKey} from '@fieldspan/domain';
 import {type Options,type Row} from './api';
-import {statusLabel,useI18n} from './i18n';
+import {statusLabel,pluralLabel,useI18n} from './i18n';
 import {SyncBadge} from './offline/status';
 
 function StatusBadge({value}:{value:string}){
@@ -40,14 +40,14 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
       title=longDate(String(r.workDate),locale)+' · '+refLabel(options,'projectId',r.projectId);
       line2=refLabel(options,'workerId',r.workerId)+' · '+statusLabel(String(r.payMode),locale);
       const hoursLabel=t('common.hours',{n:formatNumber(Number(r.hours),{maximumFractionDigits:2})});
-      const unitsLabel=t('common.units',{n:formatNumber(Number(r.quantity),{maximumFractionDigits:2})});
+      const unitsLabel=pluralLabel(locale,'common.units',Number(r.quantity),{n:formatNumber(Number(r.quantity),{maximumFractionDigits:2})});
       line3=(r.payMode==='HOURLY'?hoursLabel:unitsLabel)+(r.amountCents!=null?' · '+formatCad(Number(r.amountCents)):'');
     }else if(resource==='tasks'||resource==='work-orders'){
       title=String(r.name);line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
       line3=r.dueDate?t('mobile.due',{date:formatDate(String(r.dueDate))}):'';
       if(r.targetQty!=null)line3+=(line3?' · ':'')+Number(r.completedQty||0)+'/'+Number(r.targetQty);
     }else if(resource==='materials'){
-      title=String(r.name);line2=String(r.code)+' · '+String(r.unit);line3=cad(Math.round(Number(r.unitCost)*100));
+      title=String(r.name);line2=String(r.code)+' · '+statusLabel(String(r.unit),locale);line3=cad(Math.round(Number(r.unitCost)*100));
     }else if(resource==='purchase-orders'){
       title=refLabel(options,'supplierId',r.supplierId);line2=refLabel(options,'projectId',r.projectId)+' · '+refLabel(options,'materialId',r.materialId);
       line3=Number(r.receivedQty)+'/'+Number(r.quantity)+' · '+cad(Number(r.amountCents));
