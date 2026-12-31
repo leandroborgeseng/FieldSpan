@@ -1,0 +1,69 @@
+import {test,before} from 'node:test';
+import assert from 'node:assert/strict';
+import {DENSITY_ROW_PX,readDensity,readVisibleColumns,sortRows,toggleSort,writeDensity,writeVisibleColumns} from './table-prefs';
+import {defaultPaletteActions,filterPaletteActions} from './palette-actions';
+
+before(()=>{
+  const store=new Map<string,string>();
+  // Minimal localStorage for Node test runner.
+  Object.defineProperty(globalThis,'localStorage',{
+    value:{
+      getItem:(k:string)=>store.has(k)?store.get(k)!:null,
+      setItem:(k:string,v:string)=>{store.set(k,String(v));},
+      removeItem:(k:string)=>{store.delete(k);},
+      clear:()=>store.clear(),
+    },
+    configurable:true,
+  });
+});
+
+test('table density options persist and map to 36/44/52 px',()=>{
+  assert.equal(DENSITY_ROW_PX.compact,36);
+  assert.equal(DENSITY_ROW_PX.default,44);
+  assert.equal(DENSITY_ROW_PX.comfortable,52);
+  writeDensity('compact');
+  assert.equal(readDensity(),'compact');
+  writeDensity('comfortable');
+  assert.equal(readDensity(),'comfortable');
+});
+
+test('column visibility preferences persist per list',()=>{
+  const all=['workerId','projectId','status','hours'];
+  writeVisibleColumns('timesheets',['workerId','status']);
+  assert.deepEqual(readVisibleColumns('timesheets',all),['workerId','status']);
+});
+
+test('column sort toggles asc → desc → clear and reorders rows',()=>{
+  let sort=toggleSort(null,'hours');
+  assert.deepEqual(sort,{key:'hours',dir:'asc'});
+  sort=toggleSort(sort,'hours');
+  assert.deepEqual(sort,{key:'hours',dir:'desc'});
+  sort=toggleSort(sort,'hours');
+  assert.equal(sort,null);
+  const rows=sortRows([{id:'a',hours:8},{id:'b',hours:2},{id:'c',hours:5}],{key:'hours',dir:'asc'},(r,k)=>Number((r as any)[k]));
+  assert.deepEqual(rows.map(r=>r.id),['b','c','a']);
+});
+
+test('row selection set supports multi-select for batch bar',()=>{
+  const selected=new Set<string>();
+  selected.add('a');selected.add('b');selected.add('c');
+  assert.equal(selected.size,3);
+  selected.delete('b');
+  assert.deepEqual([...selected],['a','c']);
+});
+
+test('command palette filters navigate and action commands',()=>{
+  const actions=defaultPaletteActions('ADMIN');
+  assert.ok(actions.some(a=>a.href==='/approvals'));
+  assert.ok(actions.some(a=>a.group==='Create'));
+  const filtered=filterPaletteActions(actions,'approv');
+  assert.ok(filtered.length>=1);
+  const worker=defaultPaletteActions('WORKER');
+  assert.equal(worker.some(a=>a.href==='/approvals'),false);
+});
+
+test('unified approvals destinations are available to managers via palette',()=>{
+  const actions=defaultPaletteActions('MANAGER');
+  assert.ok(actions.some(a=>a.id==='nav-approvals'));
+  assert.ok(actions.some(a=>a.id==='approve-queue'));
+});

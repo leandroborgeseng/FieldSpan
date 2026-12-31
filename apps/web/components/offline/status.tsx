@@ -4,7 +4,7 @@ import {CloudOff,Cloud,RefreshCw,AlertTriangle,Clock3,Check} from 'lucide-react'
 import {subscribeSync,startSyncWatchers} from './sync';
 import {useI18n} from '../i18n';
 
-export function ConnectionChip(){
+export function ConnectionChip({hideWhenOnline=false}:{hideWhenOnline?:boolean}){
   const {t}=useI18n();
   const [state,setState]=useState({online:true,pending:0,attention:0,syncing:false});
   useEffect(()=>{
@@ -12,6 +12,8 @@ export function ConnectionChip(){
     const unsub=subscribeSync(setState);
     return ()=>{stop();unsub();}; // unsub returns boolean from Set.delete — ignore
   },[]);
+  const quiet=state.online&&!state.pending&&!state.attention&&!state.syncing;
+  if(hideWhenOnline&&quiet)return null;
   let label=t('status.online');
   let Icon=Cloud;
   let cls='conn-chip online';

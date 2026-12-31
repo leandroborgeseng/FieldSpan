@@ -43,6 +43,25 @@ model Organisation {
   progressRecordRecords   ProgressRecord[]
   documentRecords         Document[]
   idempotencyRecords      IdempotencyRecord[]
+  workflowEvents          WorkflowEvent[]
+}
+
+model WorkflowEvent {
+  id           String       @id @default(cuid())
+  orgId        String
+  organisation Organisation @relation(fields: [orgId], references: [id])
+  resource     String
+  recordId     String
+  actorId      String
+  actorName    String
+  action       String
+  fromStatus   String?
+  toStatus     String
+  note         String?
+  createdAt    DateTime     @default(now())
+
+  @@index([orgId, recordId, createdAt])
+  @@index([orgId, createdAt])
 }
 
 model IdempotencyRecord {
@@ -471,6 +490,7 @@ model PurchaseOrder {
   updatedAt    DateTime     @updatedAt
   createdBy    String
   version      Int          @default(1)
+  poNumber     Int?
   projectId    String
   project      Project      @relation("PurchaseOrder_projectId", fields: [projectId, orgId], references: [id, orgId], onDelete: Restrict, onUpdate: Restrict)
   supplierId   String
@@ -489,6 +509,7 @@ model PurchaseOrder {
   amountCents  Decimal      @db.Decimal(20, 0)
 
   @@unique([id, orgId])
+  @@unique([orgId, poNumber])
   @@index([orgId, createdAt])
 }
 
