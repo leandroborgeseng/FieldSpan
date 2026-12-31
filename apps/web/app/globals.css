@@ -89,10 +89,11 @@ input,select,textarea{min-width:0;border:1px solid var(--line-strong);background
   .desktop-only-table,.desktop-calendar{display:block}
   .desktop-board{display:grid}
   .sticky-form-actions{display:none!important}.form-footer{display:flex}
-  .table-panel{overflow:visible}
-  /* overflow-x:auto would coerce overflow-y to auto and break thead sticky */
-  .table-scroll{overflow:visible}
-  .desktop-only-table thead th{position:sticky;top:var(--topbar-h);z-index:5;background:#f4f7fa}
+  /* B1: scroll wide tables inside .table-scroll; thead sticks at top:0 of that scroller.
+     Keeps html/body overflow-x:clip (FSD-02) without clipping columns off-screen. */
+  .table-panel{overflow:hidden}
+  .table-scroll{overflow:auto;max-height:calc(100dvh - var(--topbar-h) - 48px);width:100%}
+  .desktop-only-table thead th{position:sticky;top:0;z-index:5;background:#f4f7fa}
   .desktop-only-search{display:flex}
   .photo-button{flex-direction:row!important;align-items:center;gap:8px}
   input,select,textarea,.button-md{min-height:40px;font-size:14px;padding:8px 12px}
