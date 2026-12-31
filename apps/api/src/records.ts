@@ -1,4 +1,4 @@
-import {BadRequestException,Body,ConflictException,Controller,ForbiddenException,Get,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
+import {BadRequestException,Body,ConflictException,Controller,ForbiddenException,Get,HttpException,Inject,Injectable,NotFoundException,Param,Patch,Post,Query,Req,Res,UseGuards} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import type {Response} from 'express';
@@ -6,6 +6,7 @@ import {calculateCents,isResource,mayTransition,resources,validateFields,type Re
 import {Db} from './db';
 import {IdempotencyBusyError,withIdempotencyClaim} from './idempotency';
 import {SessionGuard,type Actor,type AuthedRequest} from './security';
+import {nextDecisionNote,requireReturnNote,summarizeBatch,type BatchItemInput} from './workflow';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
@@ -20,6 +21,7 @@ const select=(key:ResourceKey)=>{
  for(const f of resources[key].fields)result[f.key]=true;
  if(resources[key].statuses)Object.assign(result,{status:true,decisionNote:true,approvedAt:true,approvedBy:true});
  if(['timesheets','material-usage','purchase-orders'].includes(key))result.amountCents=true;
+ if(key==='purchase-orders')result.poNumber=true;
  if(key==='safety')result.signedAt=true;
  if(key==='documents')Object.assign(result,{fileName:true,mimeType:true});
  return result;
@@ -119,6 +121,13 @@ export class RecordService{
  private async audit(tx:Tx,a:Actor,key:ResourceKey,id:string,action:string,detail:Record<string,any>={}){
   await tx.auditLog.create({data:{orgId:a.orgId,actorId:a.id,resource:key,recordId:id,action,detail:detail as Prisma.InputJsonValue}});
  }
+ private async workflowEvent(tx:Tx,a:Actor,key:ResourceKey,id:string,action:string,fromStatus:string|null,toStatus:string,note:string|null){
+  await tx.workflowEvent.create({data:{orgId:a.orgId,resource:key,recordId:id,actorId:a.id,actorName:a.name,action,fromStatus,toStatus,note}});
+ }
+ async history(key:ResourceKey,a:Actor,id:string){
+  await this.one(this.db,key,a,id);
+  return this.db.workflowEvent.findMany({where:{orgId:a.orgId,resource:key,recordId:id},orderBy:{createdAt:'asc'}});
+ }
  private async validateRelations(tx:Tx,key:ResourceKey,a:Actor,data:Record<string,any>,id?:string){
   for(const f of resources[key].fields.filter(f=>f.ref)){
    if(!data[f.key])continue;
@@ -173,8 +182,14 @@ export class RecordService{
   return this.db.$transaction(async tx=>{
    await this.validateRelations(tx,key,a,data);
    const resolved=await this.derived(tx,key,a,data);
+   if(key==='purchase-orders'){
+    const last=await tx.purchaseOrder.findFirst({where:{orgId:a.orgId},orderBy:{poNumber:'desc'},select:{poNumber:true}});
+    resolved.poNumber=(last?.poNumber??0)+1;
+   }
    const row=await model(tx,key).create({data:{...resolved,orgId:a.orgId,createdBy:a.id},select:select(key)});
-   await this.audit(tx,a,key,row.id,'CREATE');return row;
+   await this.audit(tx,a,key,row.id,'CREATE');
+   await this.workflowEvent(tx,a,key,row.id,'CREATE',null,String(row.status??'DRAFT'),null);
+   return row;
   });
  }
  async update(key:ResourceKey,a:Actor,id:string,body:unknown){
@@ -204,8 +219,10 @@ export class RecordService{
    const old=await this.one(tx,key,a,id);
    if(old.version!==p.version)throw new ConflictException('Record changed. Refresh and try again.');
    if(!mayTransition(key,old.status,p.status,a.role))throw new ConflictException('This status change is not available.');
-   const update:Record<string,any>={status:p.status,version:{increment:1},decisionNote:p.note??null};
-   if(p.status==='RETURNED'&&!p.note)throw new BadRequestException('Provide a reason for returning this record.');
+   const noteErr=requireReturnNote(p.status,p.note);if(noteErr)throw new BadRequestException(noteErr);
+   const preserved=nextDecisionNote(old.decisionNote,p.note,p.status);
+   const update:Record<string,any>={status:p.status,version:{increment:1}};
+   if(preserved!==undefined)update.decisionNote=preserved;
    if(p.status==='APPROVED'){
     if(a.workerId&&old.workerId===a.workerId)throw denied();
     update.approvedAt=new Date();update.approvedBy=a.id;
@@ -223,9 +240,26 @@ export class RecordService{
    if(key==='tasks'&&p.status==='COMPLETE'&&n(old.targetQty)>0&&n(old.completedQty)<n(old.targetQty))throw new BadRequestException('Record the completed target quantity before closing.');
    const changed=await model(tx,key).updateMany({where:{id,orgId:a.orgId,version:old.version},data:update});
    if(changed.count!==1)throw new ConflictException('Record changed. Refresh and try again.');
-   await this.audit(tx,a,key,id,'TRANSITION',{from:old.status,to:p.status,note:p.note??''});
+   const note=typeof p.note==='string'?p.note.trim():'';
+   await this.audit(tx,a,key,id,'TRANSITION',{from:old.status,to:p.status,note});
+   await this.workflowEvent(tx,a,key,id,'TRANSITION',String(old.status),p.status,note||null);
    return this.one(tx,key,a,id);
   });
+ }
+ async batchTransition(key:ResourceKey,a:Actor,body:unknown){
+  if(a.role==='WORKER')throw denied();
+  const parsed=z.object({items:z.array(z.object({id:z.string().min(1).max(100),version,status:z.string().max(40),note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional()}).strict()).min(1).max(50)}).strict().parse(body);
+  const results=[];
+  for(const item of parsed.items as BatchItemInput[]){
+   try{
+    const row=await this.transition(key,a,item.id,{status:item.status,version:item.version,note:item.note,receivedQty:item.receivedQty});
+    results.push({id:item.id,ok:true,from:undefined,to:row.status});
+   }catch(e){
+    const msg=e instanceof HttpException?((typeof e.getResponse()==='string'?e.getResponse():(e.getResponse() as any)?.message)||e.message):e instanceof Error?e.message:'Failed';
+    results.push({id:item.id,ok:false,error:Array.isArray(msg)?msg.join('; '):String(msg)});
+   }
+  }
+  return summarizeBatch(results);
  }
  async upload(a:Actor,id:string,body:unknown){
   const p=z.object({fileName:z.string().min(1).max(180),mimeType:z.enum(['image/jpeg','image/png','image/webp','application/pdf']),base64:z.string().max(7_000_000),version}).strict().parse(body);
@@ -255,6 +289,7 @@ export class RecordController{
   return this.service.list(keyOf(k),r.actor,z.coerce.number().int().min(0).max(100000).parse(offset),z.coerce.number().int().min(1).max(200).parse(limit));
  }
  @Get(':resource/options') options(@Req()r:AuthedRequest,@Param('resource')k:string){return this.service.formOptions(keyOf(k),r.actor);}
+ @Get(':resource/:id/history') history(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.history(keyOf(k),r.actor,id);}
  @Get(':resource/:id') one(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.get(keyOf(k),r.actor,id);}
  @Post(':resource') async create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertCreateInput(key,r.actor,body);
@@ -263,6 +298,9 @@ export class RecordController{
  @Patch(':resource/:id') async update(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertUpdateInput(key,r.actor,body);
   return this.service.withIdempotency(r,'PATCH','/records/'+k+'/'+id,async()=>this.service.update(key,r.actor,id,body));
+ }
+ @Post(':resource/batch-transition') async batch(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){
+  return this.service.batchTransition(keyOf(k),r.actor,body);
  }
  @Post(':resource/:id/transition') async transition(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){
   const key=keyOf(k);this.service.assertTransitionInput(body);

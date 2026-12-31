@@ -2,19 +2,22 @@
 import {useEffect,useState,useMemo,type FormEvent} from 'react';
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
-import {Search,Plus,ArrowLeft,Download,Upload,LayoutGrid,List,CheckCircle2,ClipboardList,Camera,RefreshCw} from 'lucide-react';
+import {Search,Plus,ArrowLeft,Download,Upload,LayoutGrid,List,CheckCircle2,ClipboardList,Camera,RefreshCw,AlertTriangle} from 'lucide-react';
 import {resources,human,cad,calculateCents,displayDate,mayTransition,type ResourceKey,type Field} from '@fieldspan/domain';
 import {api,post,patch,message,today,type Actor,type Row,type Options} from './api';
-import {PageHeader,Card,Button,Badge,Loading,Empty,ErrorBox,Kpi} from './ui';
+import {PageHeader,Card,Button,Badge,Loading,Empty,ErrorBox,Kpi,SkeletonTable} from './ui';
 import {MobileCardList,MobileBoard} from './mobile-cards';
-import {useI18n} from './i18n';
+import {useI18n,statusLabel} from './i18n';
 import {queueCreate,rememberList,offlineList} from './offline/sync';
 import {saveDraft,getDraft} from './offline/db';
 import {buildTimesheetCreatePayload} from './timesheet-payload';
+import {BatchActionBar,DataTable,type DataColumn} from './data-table';
+import {NUMERIC_COLUMNS} from './table-prefs';
 
-const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
-function valueOf(key:ResourceKey,col:string,row:Row,options:Options){
+const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='poNumber'?'PO #':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
+function valueOf(key:ResourceKey,col:string,row:Record<string,any>,options:Options){
  const value=row[col];const field=resources[key].fields.find(f=>f.key===col);
+ if(col==='poNumber')return typeof value==='number'?'PO-'+String(value).padStart(4,'0'):'—';
  if(value===null||value===undefined||value==='')return '—';
  if(field?.ref)return options[col]?.find(x=>x.id===value)?.label??'Unavailable / archived';
  if(col==='amountCents')return cad(Number(value));
@@ -35,31 +38,185 @@ const emptyCopy=(resource:ResourceKey,t:(k:string)=>string)=>{
  if(resource==='safety')return t('empty.safety');
  return t('empty.generic');
 };
-export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:{resource:ResourceKey;actor:Actor;defaultFilter?:string;defaultBoard?:boolean}){
+const APPROVAL_RESOURCES=new Set(['timesheets','purchase-orders','safety']);
+
+function ReturnModal({open,onClose,onConfirm,busy}:{open:boolean;onClose:()=>void;onConfirm:(note:string)=>void;busy?:boolean}){
  const {t}=useI18n();
- const def=resources[resource];const [data,setData]=useState<Row[]>([]);const [options,setOptions]=useState<Options>({});const [total,setTotal]=useState(0);const [offset,setOffset]=useState(0);const [filter,setFilter]=useState(defaultFilter);const [search,setSearch]=useState('');const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [board,setBoard]=useState(defaultBoard);const [lastUpdated,setLastUpdated]=useState('');
+ const [note,setNote]=useState('');
+ const [err,setErr]=useState('');
+ useEffect(()=>{if(open){setNote('');setErr('');}},[open]);
+ if(!open)return null;
+ return <div className="cmdk-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+  <div className="modal-card" role="dialog" aria-modal="true" aria-label={t('action.return')}>
+   <h2>{t('action.return')}</h2>
+   <p className="muted">{t('return.help')}</p>
+   <label htmlFor="return-reason">{t('return.reason')}<textarea id="return-reason" rows={4} value={note} onChange={e=>setNote(e.target.value)} required/></label>
+   {err&&<ErrorBox error={err}/>}
+   <div className="form-footer" style={{marginTop:12}}>
+    <Button variant="outline" type="button" onClick={onClose}>{t('cancel')}</Button>
+    <Button type="button" disabled={busy} onClick={()=>{if(!note.trim()){setErr(t('return.required'));return;}onConfirm(note.trim());}}>{t('action.return')}</Button>
+   </div>
+  </div>
+ </div>;
+}
+
+export function ApprovalsPage({actor}:{actor:Actor}){
+ const {t,locale}=useI18n();
+ const [tab,setTab]=useState<'timesheets'|'purchase-orders'|'safety'>('timesheets');
+ const [data,setData]=useState<{counts:{timesheets:number;purchaseOrders:number;safety:number};timesheets:Row[];purchaseOrders:Row[];safety:Row[]}|null>(null);
+ const [options,setOptions]=useState<Record<string,Options>>({});
+ const [loading,setLoading]=useState(true);
+ const [error,setError]=useState('');
+ const [fromCache,setFromCache]=useState('');
+ const [selected,setSelected]=useState<Set<string>>(new Set());
+ const [busy,setBusy]=useState(false);
+ const [returnOpen,setReturnOpen]=useState(false);
+ const [returnTargets,setReturnTargets]=useState<Row[]>([]);
+ const [notice,setNotice]=useState('');
+ const resource=tab;
+ const rows=tab==='timesheets'?data?.timesheets??[]:tab==='purchase-orders'?data?.purchaseOrders??[]:data?.safety??[];
+ async function load(){
+  setLoading(true);setError('');setFromCache('');
+  try{
+   const [queue,tsOpt,poOpt,sfOpt]=await Promise.all([
+    api<any>('/workspace/approvals'),
+    api<Options>('/records/timesheets/options'),
+    api<Options>('/records/purchase-orders/options'),
+    api<Options>('/records/safety/options'),
+   ]);
+   setData(queue);setOptions({timesheets:tsOpt,'purchase-orders':poOpt,safety:sfOpt});
+  }catch(e){
+   setError(message(e));
+  }finally{setLoading(false);}
+ }
+ useEffect(()=>{void load();},[]);
+ useEffect(()=>{setSelected(new Set());},[tab]);
+ const cols:DataColumn[]=(resources[resource].columns).map(c=>({key:c,label:label(resource,c),numeric:NUMERIC_COLUMNS.has(c)}));
+ async function transitionOne(row:Row,status:string,note?:string){
+  return post('/records/'+resource+'/'+row.id+'/transition',{version:row.version,status,note});
+ }
+ async function approveRows(targets:Row[]){
+  setBusy(true);setNotice('');setError('');
+  try{
+   const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'APPROVED'}))});
+   setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));
+   setSelected(new Set());await load();
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
+ async function returnRows(targets:Row[],note:string){
+  setBusy(true);setNotice('');setError('');
+  try{
+   const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'RETURNED',note}))});
+   setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));
+   setSelected(new Set());setReturnOpen(false);await load();
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
+ const counts=data?.counts??{timesheets:0,purchaseOrders:0,safety:0};
+ return <><PageHeader title={t('approvals.title')} description={t('approvals.description')}/>
+  <div className="subnav">
+   <button type="button" className={tab==='timesheets'?'selected':''} onClick={()=>setTab('timesheets')}>{t('approvals.timesheets')} ({counts.timesheets})</button>
+   <button type="button" className={tab==='purchase-orders'?'selected':''} onClick={()=>setTab('purchase-orders')}>{t('approvals.pos')} ({counts.purchaseOrders})</button>
+   <button type="button" className={tab==='safety'?'selected':''} onClick={()=>setTab('safety')}>{t('approvals.jhas')} ({counts.safety})</button>
+   <Link href="/timesheets">{t('approvals.allTimesheets')}</Link>
+  </div>
+  {notice&&<div role="status" className="success"><CheckCircle2 size={18}/>{notice}</div>}
+  <ErrorBox error={error}/>
+  <Card className="table-panel">
+   {loading?<SkeletonTable/>:rows.length===0?<Empty title={t('approvals.empty')} description={t('approvals.emptyHelp')}/>:
+    <DataTable listKey={'approvals:'+resource} columns={cols} rows={rows} ariaLabel={t('approvals.title')}
+     hrefFor={r=>'/'+resource+'/'+r.id} selectable selectedIds={selected}
+     onToggle={id=>setSelected(s=>{const n=new Set(s);if(n.has(id))n.delete(id);else n.add(id);return n;})}
+     onToggleAll={(ids,checked)=>setSelected(checked?new Set(ids):new Set())}
+     renderCell={(row,key)=>key==='status'?statusLabel(String(row.status),locale):valueOf(resource,key,row,options[resource]||{})}
+     rowActions={row=>[
+      {id:'approve',label:t('action.approve'),tone:'primary',onClick:()=>void approveRows([row as Row])},
+      {id:'return',label:t('action.return'),onClick:()=>{setReturnTargets([row as Row]);setReturnOpen(true);}},
+      {id:'open',label:t('action.open'),onClick:()=>{window.location.href='/'+resource+'/'+row.id;}},
+     ]}/>}
+  </Card>
+  <BatchActionBar count={selected.size} busy={busy}
+   onApprove={()=>void approveRows(rows.filter(r=>selected.has(r.id)))}
+   onReturn={()=>{setReturnTargets(rows.filter(r=>selected.has(r.id)));setReturnOpen(true);}}
+   onClear={()=>setSelected(new Set())}/>
+  <ReturnModal open={returnOpen} busy={busy} onClose={()=>setReturnOpen(false)} onConfirm={note=>void returnRows(returnTargets,note)}/>
+ </>;
+}
+
+export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:{resource:ResourceKey;actor:Actor;defaultFilter?:string;defaultBoard?:boolean}){
+ const {t,locale}=useI18n();
+ const def=resources[resource];const [data,setData]=useState<Row[]>([]);const [options,setOptions]=useState<Options>({});const [total,setTotal]=useState(0);const [offset,setOffset]=useState(0);const [filter,setFilter]=useState(defaultFilter);const [search,setSearch]=useState('');const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [board,setBoard]=useState(defaultBoard);const [lastUpdated,setLastUpdated]=useState('');const [fromCache,setFromCache]=useState('');
+ const [selected,setSelected]=useState<Set<string>>(new Set());
+ const [busy,setBusy]=useState(false);const [returnOpen,setReturnOpen]=useState(false);const [returnTargets,setReturnTargets]=useState<Row[]>([]);const [notice,setNotice]=useState('');
  const size=100;
- useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size),api<Options>('/records/'+resource+'/options')]).then(([r,o])=>{if(active){setData(r.items);setTotal(r.total);setOptions(o);setLastUpdated(new Date().toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit'}));void rememberList(resource,r);}}).catch(async e=>{if(!active)return;const cached=await offlineList(resource);if(cached?.data&&typeof cached.data==='object'&&cached.data&&'items' in (cached.data as object)){const r=cached.data as {items:Row[];total:number};setData(r.items);setTotal(r.total);setLastUpdated(new Date(cached.updatedAt).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit'}));setError('');}else setError(message(e));}).finally(()=>active&&setLoading(false));return ()=>{active=false}},[resource,offset]);
+ const canApprove=actor.role!=='WORKER'&&APPROVAL_RESOURCES.has(resource);
+ useEffect(()=>{let active=true;setLoading(true);setError('');setFromCache('');Promise.all([api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size),api<Options>('/records/'+resource+'/options')]).then(([r,o])=>{if(active){setData(r.items);setTotal(r.total);setOptions(o);setLastUpdated(new Date().toLocaleTimeString(locale==='fr'?'fr-CA':'en-CA',{hour:'2-digit',minute:'2-digit'}));void rememberList(resource,r);}}).catch(async e=>{if(!active)return;const cached=await offlineList(resource);if(cached?.data&&typeof cached.data==='object'&&cached.data&&'items' in (cached.data as object)){const r=cached.data as {items:Row[];total:number};setData(r.items);setTotal(r.total);setLastUpdated(new Date(cached.updatedAt).toLocaleTimeString(locale==='fr'?'fr-CA':'en-CA',{hour:'2-digit',minute:'2-digit'}));setFromCache(new Date(cached.updatedAt).toLocaleTimeString(locale==='fr'?'fr-CA':'en-CA',{hour:'2-digit',minute:'2-digit'}));setError('');}else setError(humanizeLoadError(message(e),def.title));}).finally(()=>active&&setLoading(false));return ()=>{active=false}},[resource,offset,locale]);
  const visible=useMemo(()=>data.filter(r=>(!filter||r.status===filter)&&(!search||def.columns.some(c=>valueOf(resource,c,r,options).toLowerCase().includes(search.toLowerCase())))),[data,filter,search,def,resource,options]);
- const columns=def.columns.filter(c=>!(actor.role==='WORKER'&&resource==='projects'&&c==='contractValue'));
+ const columns=def.columns.filter(c=>!(actor.role==='WORKER'&&resource==='projects'&&c==='contractValue')).map(c=>({key:c,label:label(resource,c),numeric:NUMERIC_COLUMNS.has(c)}));
  const statuses=def.statuses??def.fields.find(f=>f.key==='status')?.choices??[];
  const canCreate=actor.role!=='WORKER'||def.worker==='create';
- const title=defaultFilter==='SUBMITTED'?'Approval queue':def.title;
- const description=defaultFilter==='SUBMITTED'?'Timesheets submitted by your crew awaiting your decision.':def.description;
- return <><PageHeader title={title} description={description} action={canCreate&&!(defaultFilter==='SUBMITTED')&&<Button asChild><Link href={'/'+resource+'/new'}><Plus size={18}/> New {def.singular}</Link></Button>}/>
- {resource==='timesheets'&&!defaultFilter&&<div className="subnav"><Link href="/timesheets" className="selected">All</Link><Link href="/weekly">Weekly</Link><Link href="/approvals">Approvals</Link></div>}
- {resource==='timesheets'&&defaultFilter==='SUBMITTED'&&<div className="subnav"><Link href="/timesheets">All</Link><Link href="/approvals" className="selected">Approvals</Link></div>}
- {resource==='tasks'&&<div className="subnav"><button onClick={()=>setBoard(false)} className={!board?'selected':''}><List size={16}/> List view</button><button onClick={()=>setBoard(true)} className={board?'selected':''}><LayoutGrid size={16}/> Board view</button></div>}
- {lastUpdated&&<p className="muted">{t('lastUpdated',{t:lastUpdated})}</p>}
- <Card className="table-panel"><div className="toolbar"><div className="search"><Search size={18}/><input placeholder={'Search '+def.title+'…'} aria-label="Search records" value={search} onChange={e=>setSearch(e.target.value)}/></div>{statuses.length>0&&<select aria-label="Filter by status" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All statuses</option>{statuses.map(s=><option key={s} value={s}>{human(s)}</option>)}</select>}<span className="record-count">{visible.length} shown · {total} total</span></div>
- {loading?<Loading/>:error?<ErrorBox error={error}/>:visible.length===0?<Empty title={emptyCopy(resource,t).split('.')[0]} description={search||filter?'Try a different filter or search.':emptyCopy(resource,t)}/>:board&&resource==='tasks'?<>
+ const title=defaultFilter==='SUBMITTED'?t('approvals.title'):def.title;
+ const description=defaultFilter==='SUBMITTED'?t('approvals.description'):def.description;
+ const searching=!!(search||filter);
+ async function approveRows(targets:Row[]){
+  setBusy(true);setNotice('');try{
+   const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'APPROVED'}))});
+   setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));setSelected(new Set());
+   const r=await api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size);setData(r.items);setTotal(r.total);
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
+ async function returnRows(targets:Row[],note:string){
+  setBusy(true);try{
+   const result=await post('/records/'+resource+'/batch-transition',{items:targets.map(r=>({id:r.id,version:r.version,status:'RETURNED',note}))});
+   setNotice(t('batch.result',{ok:result.ok,failed:result.failed}));setSelected(new Set());setReturnOpen(false);
+   const r=await api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size);setData(r.items);setTotal(r.total);
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
+ return <><PageHeader title={title} description={description} action={canCreate&&!(defaultFilter==='SUBMITTED')&&<Button asChild><Link href={'/'+resource+'/new'}><Plus size={18}/> {t('action.new')} {def.singular}</Link></Button>}/>
+ {resource==='timesheets'&&!defaultFilter&&<div className="subnav"><Link href="/timesheets" className="selected">{t('approvals.all')}</Link><Link href="/weekly">{t('nav.weekly')}</Link><Link href="/approvals">{t('nav.approvals')}</Link></div>}
+ {resource==='tasks'&&<div className="subnav"><button onClick={()=>setBoard(false)} className={!board?'selected':''}><List size={16}/> {t('tasks.list')}</button><button onClick={()=>setBoard(true)} className={board?'selected':''}><LayoutGrid size={16}/> {t('tasks.board')}</button></div>}
+ {fromCache&&<div className="cache-banner" role="status">{t('state.cached',{t:fromCache})}</div>}
+ {notice&&<div role="status" className="success"><CheckCircle2 size={18}/>{notice}</div>}
+ <Card className="table-panel"><div className="toolbar"><div className="search"><Search size={18}/><input placeholder={t('table.search',{name:def.title})} aria-label={t('table.search',{name:def.title})} value={search} onChange={e=>setSearch(e.target.value)}/></div>{statuses.length>0&&<select aria-label={t('table.filterStatus')} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">{t('table.allStatuses')}</option>{statuses.map(s=><option key={s} value={s}>{statusLabel(s,locale)}</option>)}</select>}{!loading&&<span className="record-count">{visible.length} {t('table.shown')} · {total} {t('table.total')}</span>}</div>
+ {loading?<SkeletonTable ariaBusy/>:error?<div className="state-error"><ErrorBox error={error}/><Button variant="outline" onClick={()=>{setOffset(o=>o);setError('');void (async()=>{setLoading(true);try{const [r,o]=await Promise.all([api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size),api<Options>('/records/'+resource+'/options')]);setData(r.items);setTotal(r.total);setOptions(o);setFromCache('');}catch(e){setError(humanizeLoadError(message(e),def.title));}finally{setLoading(false);}})();}}>{t('state.retry')}</Button></div>
+ :visible.length===0?<Empty title={searching?t('state.noResults',{q:search||filter}):emptyCopy(resource,t).split('.')[0]} description={searching?t('state.clearFiltersHelp'):emptyCopy(resource,t)} action={searching?<Button variant="outline" onClick={()=>{setSearch('');setFilter(defaultFilter);}}>{t('state.clearFilters')}</Button>:canCreate?<Button asChild><Link href={'/'+resource+'/new'}>{t('action.new')} {def.singular}</Link></Button>:undefined}/>
+ :board&&resource==='tasks'?<>
   <div className="desktop-board board">{statuses.map(status=><div className="board-column" key={status}><div className="board-head"><Badge value={status}/><b>{visible.filter(r=>r.status===status).length}</b></div>{visible.filter(r=>r.status===status).map(r=><Link className="task-card" key={r.id} href={'/tasks/'+r.id}><strong>{r.name}</strong><small>{valueOf(resource,'projectId',r,options)}</small><Badge value={r.priority}/><small>Due {valueOf(resource,'dueDate',r,options)}</small></Link>)}</div>)}</div>
   <MobileBoard rows={visible} statuses={statuses} options={options}/>
  </>:<>
-  <div className="desktop-only-table table-scroll" role="region" aria-label={def.title} tabIndex={0}><table><thead><tr>{columns.map(c=><th key={c}>{label(resource,c)}</th>)}<th aria-label="Open"/></tr></thead><tbody>{visible.map(r=><tr key={r.id}>{columns.map((c,i)=><td key={c}>{c==='status'?<Badge value={r[c]}/>:i===0?<Link className="record-link" href={'/'+resource+'/'+r.id}>{valueOf(resource,c,r,options)}</Link>:valueOf(resource,c,r,options)}</td>)}<td><Link aria-label="Open record" className="row-open" href={'/'+resource+'/'+r.id} style={{minWidth:44,minHeight:44,display:'inline-flex',alignItems:'center',justifyContent:'center'}}>Open</Link></td></tr>)}</tbody></table></div>
+  <DataTable listKey={resource} columns={columns} rows={visible} ariaLabel={def.title} hrefFor={r=>'/'+resource+'/'+r.id}
+   selectable={canApprove} selectedIds={selected}
+   onToggle={id=>setSelected(s=>{const n=new Set(s);if(n.has(id))n.delete(id);else n.add(id);return n;})}
+   onToggleAll={(ids,checked)=>setSelected(checked?new Set(ids):new Set())}
+   renderCell={(row,key)=>{
+    if(key==='status')return <Badge value={row[key]}/>;
+    if(key==='risk')return <span className={'badge-rich badge '+(row.risk==='HIGH'?'red':row.risk==='MEDIUM'?'amber':'green')}><AlertTriangle size={12}/> {statusLabel(String(row.risk),locale)}</span>;
+    if(resource==='timesheets'&&((row.payMode==='HOURLY'&&key==='quantity')||(row.payMode==='PIECEWORK'&&key==='hours')))return '—';
+    return valueOf(resource,key,row,options);
+   }}
+   rowActions={canApprove?(row)=>{
+    const can=row.status==='SUBMITTED'&&mayTransition(resource,'SUBMITTED','APPROVED',actor.role);
+    if(!can)return [{id:'open',label:t('action.open'),onClick:()=>{window.location.href='/'+resource+'/'+row.id;}}];
+    return [
+     {id:'approve',label:t('action.approve'),tone:'primary',onClick:()=>void approveRows([row as Row])},
+     {id:'return',label:t('action.return'),onClick:()=>{setReturnTargets([row as Row]);setReturnOpen(true);}},
+     {id:'open',label:t('action.open'),onClick:()=>{window.location.href='/'+resource+'/'+row.id;}},
+    ];
+   }:undefined}/>
   <MobileCardList resource={resource} rows={visible} options={options}/>
  </>}
- {(total>size)&&<div className="pagination"><span>{total?offset+1:0}–{Math.min(offset+size,total)} of {total}</span><div><Button variant="outline" size="sm" disabled={offset===0||loading} onClick={()=>setOffset(x=>Math.max(0,x-size))}>Previous</Button><Button variant="outline" size="sm" disabled={offset+size>=total||loading} onClick={()=>setOffset(x=>x+size)}>Next</Button></div></div>}</Card></>;
+ {(total>size)&&<div className="pagination"><span>{total?offset+1:0}–{Math.min(offset+size,total)} of {total}</span><div><Button variant="outline" size="sm" disabled={offset===0||loading} onClick={()=>setOffset(x=>Math.max(0,x-size))}>{t('table.prev')}</Button><Button variant="outline" size="sm" disabled={offset+size>=total||loading} onClick={()=>setOffset(x=>x+size)}>{t('table.next')}</Button></div></div>}
+ {lastUpdated&&!loading&&<p className="muted table-updated">{t('lastUpdated',{t:lastUpdated})}</p>}
+ </Card>
+ {canApprove&&<BatchActionBar count={selected.size} busy={busy}
+  onApprove={()=>void approveRows(visible.filter(r=>selected.has(r.id)&&r.status==='SUBMITTED'))}
+  onReturn={()=>{setReturnTargets(visible.filter(r=>selected.has(r.id)&&r.status==='SUBMITTED'));setReturnOpen(true);}}
+  onClear={()=>setSelected(new Set())}/>}
+ <ReturnModal open={returnOpen} busy={busy} onClose={()=>setReturnOpen(false)} onConfirm={note=>void returnRows(returnTargets,note)}/>
+</>;
+}
+function humanizeLoadError(raw:string,name:string){
+ if(/failed to fetch|networkerror|load failed/i.test(raw))return `Couldn't load ${name}. Check your connection and try again.`;
+ return raw;
 }
 function initialValues(resource:ResourceKey,row?:Row){
  const d:Record<string,any>={};for(const f of resources[resource].fields){const v=row?.[f.key];d[f.key]=v!==undefined&&v!==null?(f.type==='number'||f.type==='money'?Number(v):v):f.initial??(f.type==='date'&&f.required?today():f.type==='checkbox'?false:'');}return d;
@@ -68,22 +225,38 @@ function inputField(f:Field,values:Record<string,any>,options:Options,change:(ke
  const inputId='f-'+f.key;const common={id:inputId,disabled,required:!!f.required&&!disabled};
  if(f.type==='checkbox')return <label className="checkbox-field" htmlFor={inputId}><input id={inputId} type="checkbox" checked={!!values[f.key]} disabled={disabled} onChange={e=>change(f.key,e.target.checked)}/><span>{f.label}</span></label>;
  if(f.type==='select'&&(f.choices?.length??0)<=3){
-  return <div className="field"><span>{f.label}{f.required&&<span className="required"> *</span>}</span><div className="segmented" role="group" aria-label={f.label}>{(f.choices??[]).map(c=><button type="button" key={c} className={values[f.key]===c?'active':''} disabled={disabled} onClick={()=>change(f.key,c)}>{human(c)}</button>)}</div></div>;
+  return <div className="field"><span>{f.label}{f.required&&!disabled&&<span className="required"> *</span>}</span><div className="segmented" role="group" aria-label={f.label}>{(f.choices??[]).map(c=><button type="button" key={c} className={values[f.key]===c?'active':''} disabled={disabled} onClick={()=>change(f.key,c)}>{human(c)}</button>)}</div></div>;
  }
  const inputMode=f.type==='number'||f.type==='money'?'decimal':f.key==='phone'?'tel':undefined;
  const type=f.type==='number'||f.type==='money'?'text':f.type==='date'?'date':f.type==='email'?'email':f.key==='phone'?'tel':'text';
- return <div className={'field '+(f.type==='textarea'?'wide':'')}><label htmlFor={inputId}>{f.label}{f.required&&<span className="required"> *</span>}</label>
+ return <div className={'field '+(f.type==='textarea'?'wide':'')}><label htmlFor={inputId}>{f.label}{f.required&&!disabled&&<span className="required"> *</span>}</label>
  {f.type==='select'||f.type==='reference'?<select {...common} value={values[f.key]} onChange={e=>change(f.key,e.target.value)}><option value="">Select…</option>{(f.type==='select'?(f.choices??[]).map(x=>({id:x,label:human(x)})):options[f.key]??[]).map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select>
  :f.type==='textarea'?<textarea {...common} rows={4} value={values[f.key]} onChange={e=>change(f.key,e.target.value)}/>
  :(f.type==='number'||f.type==='money')&&(f.key==='hours'||f.key==='quantity')?<div className="stepper"><button type="button" aria-label="Decrease" disabled={disabled} onClick={()=>change(f.key,Math.max(0,Number(values[f.key]||0)-(f.key==='hours'?0.5:1)))}>−</button><input {...common} inputMode="decimal" value={values[f.key]} onChange={e=>change(f.key,e.target.value===''?'':Number(e.target.value))}/><button type="button" aria-label="Increase" disabled={disabled} onClick={()=>change(f.key,Number(values[f.key]||0)+(f.key==='hours'?0.5:1))}>+</button></div>
  :<input {...common} value={values[f.key]} type={type} inputMode={inputMode} autoComplete={f.type==='email'?'username':f.key==='phone'?'tel':undefined} min={f.min} max={f.max} step={f.type==='number'||f.type==='money'?10**-(f.precision??2):undefined} onChange={e=>change(f.key,f.type==='number'||f.type==='money'?e.target.value===''?'':Number(e.target.value):e.target.value)}/>}
  {f.type==='date'&&values[f.key]&&<span className="date-hint">{longDate(String(values[f.key]))}</span>}</div>;
 }
+function ReadOnlyFields({resource,values,options}:{resource:ResourceKey;values:Record<string,any>;options:Options}){
+ const def=resources[resource];
+ return <dl className="readout">{def.fields.filter(f=>!(resource==='timesheets'&&((values.payMode==='HOURLY'&&['quantity','rateId'].includes(f.key))||(values.payMode==='PIECEWORK'&&f.key==='hours')))).map(f=>{
+  const raw=values[f.key];
+  let display='—';
+  if(raw!==null&&raw!==undefined&&raw!==''){
+   if(f.ref)display=options[f.key]?.find(x=>x.id===raw)?.label??String(raw);
+   else if(f.type==='money'||f.key==='amountCents')display=f.key==='amountCents'?cad(Number(raw)):cad(Math.round(Number(raw)*100));
+   else if(f.type==='date')display=displayDate(String(raw));
+   else if(f.type==='checkbox')display=raw?'Yes':'No';
+   else if(f.type==='select')display=human(raw);
+   else display=String(raw);
+  }
+  return <div key={f.key}><dt>{f.label}</dt><dd>{display}</dd></div>;
+ })}</dl>;
+}
 const photoResources=new Set(['safety','incidents','documents','purchase-orders','progress']);
 export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string|null;actor:Actor}){
- const {t}=useI18n();
- const def=resources[resource];const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [nextStatus,setNextStatus]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');
- useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options')]).then(async ([r,o])=>{if(!active)return;setRow(r);setOptions(o);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);}).catch(e=>active&&setError(message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
+ const {t,locale}=useI18n();
+ const def=resources[resource];const router=useRouter();const [row,setRow]=useState<Row|null>(null);const [options,setOptions]=useState<Options>({});const [values,setValues]=useState(()=>initialValues(resource));const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [decision,setDecision]=useState('');const [received,setReceived]=useState('');const [file,setFile]=useState<File|null>(null);const [photo,setPhoto]=useState<File|null>(null);const [photoUrl,setPhotoUrl]=useState('');const [draftNote,setDraftNote]=useState('');const [history,setHistory]=useState<any[]>([]);const [returnOpen,setReturnOpen]=useState(false);
+ useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([id?api<Row>('/records/'+resource+'/'+id):Promise.resolve(null),api<Options>('/records/'+resource+'/options'),id?api<any[]>('/records/'+resource+'/'+id+'/history').catch(()=>[]):Promise.resolve([])]).then(async ([r,o,h])=>{if(!active)return;setRow(r);setOptions(o);setHistory(h);const initial=initialValues(resource,r??undefined);if(actor.role==='WORKER'&&actor.workerId&&'workerId' in initial)initial.workerId=actor.workerId;if(!id){const draft=await getDraft(resource+':new').catch(()=>undefined);if(draft?.payload)Object.assign(initial,draft.payload);}setValues(initial);}).catch(e=>active&&setError(message(e))).finally(()=>active&&setLoading(false));return()=>{active=false}},[resource,id,actor.role,actor.workerId]);
  useEffect(()=>{if(!photo){setPhotoUrl('');return;}const url=URL.createObjectURL(photo);setPhotoUrl(url);return ()=>URL.revokeObjectURL(url);},[photo]);
  const worker=actor.role==='WORKER';
  const editable=id?!!row&&(!['timesheets','safety','purchase-orders'].includes(resource)||['DRAFT','RETURNED'].includes(row.status))&&(!worker||def.worker==='create'||(['tasks','work-orders'].includes(resource)&&['OPEN','IN_PROGRESS'].includes(row.status))):!worker||def.worker==='create';
@@ -115,7 +288,7 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
     }
    }
    if(!id){router.push('/'+resource+'/'+saved.id);return;}
-   setRow(saved);setValues(initialValues(resource,saved));setSuccess('Saved.');
+   setRow(saved);setValues(initialValues(resource,saved));setSuccess(t('action.saved'));
   }catch(e){
    if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety')){
     try{
@@ -128,27 +301,50 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    setError(message(e));
   }finally{setSaving(false);}
  }
- async function transition(){if(!row)return;setSaving(true);setError('');setSuccess('');try{
-  const payload:Record<string,any>={version:row.version,status:nextStatus,note:decision||undefined};if(['PART_RECEIVED','RECEIVED'].includes(nextStatus))payload.receivedQty=Number(received);
-  const updated=await post('/records/'+resource+'/'+row.id+'/transition',payload);setRow(updated);setValues(initialValues(resource,updated));setNextStatus('');setDecision('');setReceived('');setSuccess('Status updated.');
- }catch(e){setError(message(e))}finally{setSaving(false)}}
+ async function applyStatus(status:string,note?:string){
+  if(!row)return;setSaving(true);setError('');setSuccess('');
+  try{
+   const payload:Record<string,any>={version:row.version,status,note:note||undefined};
+   if(['PART_RECEIVED','RECEIVED'].includes(status))payload.receivedQty=Number(received);
+   const updated=await post('/records/'+resource+'/'+row.id+'/transition',payload);
+   setRow(updated);setValues(initialValues(resource,updated));setDecision('');setReceived('');setReturnOpen(false);setSuccess(t('action.statusUpdated'));
+   const h=await api<any[]>('/records/'+resource+'/'+row.id+'/history').catch(()=>[]);setHistory(h);
+  }catch(e){setError(message(e))}finally{setSaving(false)}
+ }
  async function upload(){if(!file||!row)return;if(file.size>5*1024*1024){setError('File must be 5 MB or smaller.');return;}setSaving(true);setError('');try{
   const base64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file)});
   const saved=await post('/records/documents/'+row.id+'/attachment',{fileName:file.name,mimeType:file.type,base64,version:row.version});setRow(saved);setFile(null);setSuccess('Attachment saved.');
  }catch(e){setError(message(e))}finally{setSaving(false)}}
  if(loading)return <Loading/>;
  const transitions=row&&def.transitions?.[row.status]?.filter(t=>mayTransition(resource,row.status,t,actor.role))||[];
- const title=id?(row?.name??(def.singular[0].toUpperCase()+def.singular.slice(1)+' details')):'New '+def.singular;
+ const canApprove=transitions.includes('APPROVED');
+ const canReturn=transitions.includes('RETURNED');
+ const otherTransitions=transitions.filter(s=>!['APPROVED','RETURNED'].includes(s));
+ const title=id?(row?.name??(resource==='purchase-orders'&&row?.poNumber?('PO-'+String(row.poNumber).padStart(4,'0')):(def.singular[0].toUpperCase()+def.singular.slice(1)+' details'))):'New '+def.singular;
  const backLabel=resource==='safety'?'Back to daily JHAs':'Back to '+def.title;
+ const readOnlyMode=!!id&&!editable;
  return <><Link href={'/'+resource} className="back-link"><ArrowLeft size={17}/> {backLabel}</Link><PageHeader title={title} description={id?'Review details and manage workflow.':def.description} action={row?.status&&<Badge value={row.status}/>}/>
- <p className="required-legend">{t('required')}</p>
- <ErrorBox error={error}/>{success&&<div role="status" className="success"><CheckCircle2 size={18}/>{success}</div>}{draftNote&&<p className="muted">{draftNote}</p>}{(id&&!row)?null:<div className="editor-layout"><Card title="Details" className="editor-card"><form onSubmit={save}><div className="fields">{def.fields.filter(isVisible).map(f=><div key={f.key} className={f.type==='textarea'||f.type==='checkbox'?'wide':''}>{inputField(f,values,options,change,locked(f))}</div>)}
- {(!id||resource==='documents')&&photoResources.has(resource)&&<div className="field wide photo-field"><span>{t('photo.take')}</span><label className="button button-outline button-md" style={{cursor:'pointer'}}><Camera size={18}/> {t('photo.take')}<input type="file" accept="image/*" capture="environment" hidden onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label>{photoUrl&&<><img className="photo-preview" src={photoUrl} alt="Preview"/><Button type="button" variant="ghost" onClick={()=>setPhoto(null)}>{t('photo.remove')}</Button></>}</div>}
- </div>{editable&&<div className="form-footer"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving} type="submit">{saving?'Saving…':id?'Save changes':'Create '+def.singular}</Button></div>}</form></Card>
+ {editable&&<p className="required-legend">{t('required')}</p>}
+ <ErrorBox error={error}/>{success&&<div role="status" className="success"><CheckCircle2 size={18}/>{success}</div>}{draftNote&&<p className="muted">{draftNote}</p>}{(id&&!row)?null:<div className="editor-layout"><Card title="Details" className="editor-card">{readOnlyMode?<ReadOnlyFields resource={resource} values={values} options={options}/>:<form onSubmit={save}><div className="fields">{def.fields.filter(isVisible).map(f=><div key={f.key} className={f.type==='textarea'||f.type==='checkbox'?'wide':''}>{inputField(f,values,options,change,locked(f))}</div>)}
+ {(!id||resource==='documents')&&photoResources.has(resource)&&<div className="field wide photo-field"><span>{t('photo.take')}</span><label className="button button-outline button-md photo-button" style={{cursor:'pointer'}}><Camera size={18}/> {t('photo.take')}<input type="file" accept="image/*" capture="environment" hidden onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label>{photoUrl&&<><img className="photo-preview" src={photoUrl} alt="Preview"/><Button type="button" variant="ghost" onClick={()=>setPhoto(null)}>{t('photo.remove')}</Button></>}</div>}
+ </div>{editable&&<div className="form-footer"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving} type="submit">{saving?'Saving…':id?'Save changes':'Create '+def.singular}</Button></div>}</form>}</Card>
  <div className="stack-cards">{resource==='timesheets'&&<Kpi label="Estimated gross (CAD)" value={row?cad(Number(row.amountCents)):values.payMode==='HOURLY'&&!worker&&values.hours!==''&&values.rate!==''?cad(calculateCents(Number(values.hours||0),Number(values.rate||0))):'Calculated on save'} detail="Before deductions and statutory adjustments." icon={<RefreshCw size={18}/>}/>}
- {row&&<Card title="Workflow" className="workflow"><p className="muted">Current status</p><Badge value={row.status??'ACTIVE'}/>{row.decisionNote&&<p className="decision-note">{row.decisionNote}</p>}{row.approvedAt&&<p className="muted">Approved {displayDate(row.approvedAt)}</p>}{row.signedAt&&<p className="muted">Signed {displayDate(row.signedAt)}</p>}{transitions.length>0&&<><label htmlFor="transition">Next action</label><select id="transition" value={nextStatus} onChange={e=>setNextStatus(e.target.value)}><option value="">Select action…</option>{transitions.map(t=><option key={t} value={t}>{human(t)}</option>)}</select>{['PART_RECEIVED','RECEIVED'].includes(nextStatus)&&<label>Cumulative received quantity<input type="number" inputMode="decimal" min={0} max={Number(row.quantity)} step=".01" value={received} onChange={e=>setReceived(e.target.value)}/></label>}<label htmlFor="decision">Decision note {nextStatus==='RETURNED'?'(required)':''}</label><textarea id="decision" rows={3} value={decision} onChange={e=>setDecision(e.target.value)}/><Button disabled={saving||!nextStatus||nextStatus==='RETURNED'&&!decision.trim()} onClick={transition}>Apply action</Button></>}<small>Version {row.version} · {displayDate(row.updatedAt)}</small></Card>}
+ {row&&<Card title={t('workflow.title')} className="workflow"><p className="muted">{t('workflow.current')}</p><Badge value={row.status??'ACTIVE'}/>{row.decisionNote&&<p className="decision-note">{row.decisionNote}</p>}{row.approvedAt&&<p className="muted">Approved {displayDate(row.approvedAt)}</p>}{row.signedAt&&<p className="muted">Signed {displayDate(row.signedAt)}</p>}
+ {(canApprove||canReturn)&&<div className="decision-actions">
+  {canApprove&&<Button disabled={saving} onClick={()=>void applyStatus('APPROVED')}>{t('action.approve')}</Button>}
+  {canReturn&&<Button variant="outline" disabled={saving} onClick={()=>setReturnOpen(true)}>{t('action.return')}</Button>}
+ </div>}
+ {otherTransitions.length>0&&<div className="other-transitions">{otherTransitions.map(status=>{
+  const needsQty=['PART_RECEIVED','RECEIVED'].includes(status);
+  return <div key={status} className="other-transition-row">{needsQty&&<label>Cumulative received quantity<input type="number" inputMode="decimal" min={0} max={Number(row.quantity)} step=".01" value={received} onChange={e=>setReceived(e.target.value)}/></label>}
+  <Button variant="outline" disabled={saving||(needsQty&&!received)} onClick={()=>void applyStatus(status)}>{status==='ORDERED'?t('action.markOrdered'):status==='SUBMITTED'?t('action.submit'):human(status)}</Button></div>;
+ })}</div>}
+ <small>Version {row.version} · {displayDate(row.updatedAt)}</small></Card>}
+ {row&&history.length>0&&<Card title={t('audit.timeline')} className="workflow"><ol className="audit-timeline">{history.map(ev=><li key={ev.id}><div><strong>{ev.actorName}</strong> · {statusLabel(ev.toStatus,locale)}{ev.fromStatus?` (${statusLabel(ev.fromStatus,locale)} → ${statusLabel(ev.toStatus,locale)})`:''}</div><small>{new Date(ev.createdAt).toLocaleString(locale==='fr'?'fr-CA':'en-CA')}</small>{ev.note&&<p className="decision-note">{ev.note}</p>}</li>)}</ol></Card>}
  {resource==='documents'&&row&&<Card title="Attachment" className="workflow">{row.fileName?<a href={'/api/records/documents/'+row.id+'/attachment'} className="attachment"><Download size={18}/>{row.fileName}</a>:<p className="muted">No attachment.</p>}<label>Choose PDF or image<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" capture="environment" onChange={e=>setFile(e.target.files?.[0]??null)}/></label><Button disabled={!file||saving} onClick={upload}><Upload size={16}/> Upload (5 MB max)</Button></Card>}
  {resource==='safety'&&<Card title="Safety review" className="workflow"><ClipboardList size={24}/><p>Use your site-specific assessment and confirm controls with the responsible supervisor. Saving is not a certification of safety compliance.</p></Card>}
  </div></div>}
- {editable&&<div className="sticky-form-actions"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving} onClick={()=>void save()}>{saving?'Saving…':id?'Save':'Create'}</Button></div>}</>;
+ {editable&&<div className="sticky-form-actions"><Button variant="outline" asChild><Link href={'/'+resource}>{t('cancel')}</Link></Button><Button disabled={saving} onClick={()=>void save()}>{saving?'Saving…':id?'Save':'Create'}</Button></div>}
+ <ReturnModal open={returnOpen} busy={saving} onClose={()=>setReturnOpen(false)} onConfirm={note=>void applyStatus('RETURNED',note)}/>
+</>;
 }

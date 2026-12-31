@@ -78,7 +78,34 @@ export class WorkspaceController{
   },{isolationLevel:'Serializable'});
  }
  @Get('audit')
- async audit(@Req()r:AuthedRequest){requireAdmin(r.actor);return this.db.auditLog.findMany({where:{orgId:r.actor.orgId},orderBy:{createdAt:'desc'},take:200});}
+ async audit(@Req()r:AuthedRequest){
+  requireAdmin(r.actor);
+  const rows=await this.db.auditLog.findMany({where:{orgId:r.actor.orgId},orderBy:{createdAt:'desc'},take:200});
+  const actorIds=[...new Set(rows.map(x=>x.actorId))];
+  const users=await this.db.user.findMany({where:{orgId:r.actor.orgId,id:{in:actorIds}},select:{id:true,name:true,email:true}});
+  const byId=Object.fromEntries(users.map(u=>[u.id,u]));
+  return rows.map(row=>{
+   const detail=(row.detail&&typeof row.detail==='object'?row.detail:{}) as Record<string,unknown>;
+   const from=typeof detail.from==='string'?detail.from:null;
+   const to=typeof detail.to==='string'?detail.to:null;
+   const note=typeof detail.note==='string'?detail.note:'';
+   return {...row,actorName:byId[row.actorId]?.name??row.actorId,actorEmail:byId[row.actorId]?.email??null,from,to,note,detail};
+  });
+ }
+ @Get('approvals')
+ async approvals(@Req()r:AuthedRequest){
+  requireManager(r.actor);
+  const orgId=r.actor.orgId;
+  const [timesheets,purchaseOrders,safety]=await Promise.all([
+   this.db.timesheet.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,workerId:true,projectId:true,workDate:true,payMode:true,hours:true,quantity:true,amountCents:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.purchaseOrder.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,poNumber:true,projectId:true,supplierId:true,materialId:true,requiredDate:true,quantity:true,amountCents:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
+   this.db.safetyAssessment.findMany({where:{orgId,status:'SUBMITTED'},select:{id:true,version:true,projectId:true,workerId:true,workDate:true,activity:true,risk:true,status:true,createdAt:true},orderBy:{createdAt:'asc'},take:200}),
+  ]);
+  return {
+   counts:{timesheets:timesheets.length,purchaseOrders:purchaseOrders.length,safety:safety.length},
+   timesheets,purchaseOrders,safety,
+  };
+ }
 
  @Get('timesheet-summary')
  async timesheetSummary(@Req()r:AuthedRequest,@Query('from')from:string,@Query('to')to:string){

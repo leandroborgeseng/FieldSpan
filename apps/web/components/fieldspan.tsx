@@ -2,11 +2,11 @@
 import {useState,useEffect,type FormEvent} from 'react';
 import Link from 'next/link';
 import {usePathname,useRouter} from 'next/navigation';
-import {LayoutDashboard,Building2,Users,Clock3,ClipboardList,HardHat,Boxes,ShoppingCart,ShieldCheck,TrendingUp,FolderOpen,Wallet,Settings,LogOut,Menu,X,ChevronDown,ChevronRight,CheckCircle2,Layers,PanelLeftClose,BarChart3,KeyRound,Search} from 'lucide-react';
-import {isResource,resources,human,type ResourceKey} from '@fieldspan/domain';
+import {LayoutDashboard,Building2,Users,Clock3,ClipboardList,Boxes,ShoppingCart,ShieldCheck,TrendingUp,FolderOpen,Wallet,Settings,LogOut,Menu,X,ChevronDown,ChevronRight,CheckCircle2,PanelLeftClose,BarChart3,KeyRound,Search} from 'lucide-react';
+import {isResource,resources,human} from '@fieldspan/domain';
 import {api,post,message,ApiError,type Actor} from './api';
 import {Logo,Button,Loading,ErrorBox,Empty} from './ui';
-import {RecordList,RecordEditor} from './record-pages';
+import {RecordList,RecordEditor,ApprovalsPage} from './record-pages';
 import {OverviewPage,FinancePage,SettingsPage,UsersPage,AuditPage,SummaryPage,CalendarPage,SchedulePage,SiteOperationsPage} from './workspace-pages';
 import {bottomNavFor,moreItemsFor,pageTitleKey} from './nav';
 import {I18nProvider,useI18n} from './i18n';
@@ -14,6 +14,7 @@ import {ConnectionChip} from './offline/status';
 import {clearUserOfflineData,listOutbox,updateOutbox} from './offline/db';
 import {flushOutbox,resolveConflict,subscribeSync} from './offline/sync';
 import {InstallPrompt} from './install-prompt';
+import {CommandPalette,ShortcutsMap} from './command-palette';
 
 const ACTOR_CACHE_KEY='fs-actor-cache';
 function readCachedActor():Actor|null{
@@ -23,23 +24,46 @@ function writeCachedActor(actor:Actor|null){
  try{if(actor)localStorage.setItem(ACTOR_CACHE_KEY,JSON.stringify(actor));else localStorage.removeItem(ACTOR_CACHE_KEY);}catch{/* ignore */}
 }
 
-type NavItem={label:string;path:string;icon:typeof LayoutDashboard;roles?:string[];children?:{label:string;path:string;roles?:string[]}[]};
+type NavItem={label:string;labelKey?:string;path:string;icon:typeof LayoutDashboard;roles?:string[];children?:{label:string;labelKey?:string;path:string;roles?:string[]}[]};
 const managers=['ADMIN','MANAGER'];const admins=['ADMIN'];
 const nav:NavItem[]=[
- {label:'Overview',path:'/',icon:LayoutDashboard,children:[{label:'Site operations',path:'/site'}]},
- {label:'Projects',path:'/projects',icon:Building2,children:[{label:'Project schedule',path:'/schedule'},{label:'Buildings, floors & units',path:'/locations'},{label:'Builders & clients',path:'/clients',roles:managers}]},
- {label:'Workforce',path:'/workers',icon:Users,roles:managers,children:[{label:'Crews',path:'/crews'},{label:'Assignments',path:'/assignments'},{label:'Qualifications',path:'/qualifications'}]},
- {label:'Timesheets',path:'/timesheets',icon:Clock3,children:[{label:'Weekly summary',path:'/weekly'},{label:'Approval queue',path:'/approvals',roles:managers}]},
- {label:'Tasks & planning',path:'/tasks',icon:ClipboardList,children:[{label:'Task board',path:'/board'},{label:'Work calendar',path:'/calendar'},{label:'Work orders',path:'/work-orders'}]},
- {label:'Materials',path:'/materials',icon:Boxes,roles:managers,children:[{label:'Trade codes & rates',path:'/rates'},{label:'Material usage',path:'/material-usage'}]},
- {label:'Procurement',path:'/purchase-orders',icon:ShoppingCart,roles:managers,children:[{label:'Suppliers',path:'/suppliers'}]},
- {label:'Safety & JHA',path:'/safety',icon:ShieldCheck,children:[{label:'Incidents',path:'/incidents',roles:managers}]},
- {label:'Progress',path:'/progress',icon:TrendingUp,roles:managers},
- {label:'Financials',path:'/finance',icon:Wallet,roles:managers},
- {label:'Documents',path:'/documents',icon:FolderOpen},
- {label:'Insights',path:'/insights',icon:BarChart3,roles:managers},
- {label:'Settings',path:'/settings',icon:Settings,children:[{label:'User accounts',path:'/users',roles:admins},{label:'Audit history',path:'/audit',roles:admins}]},
+ {label:'Overview',labelKey:'nav.overview',path:'/',icon:LayoutDashboard,children:[{label:'Site operations',labelKey:'nav.site',path:'/site'}]},
+ {label:'Projects',labelKey:'nav.projects',path:'/projects',icon:Building2,children:[{label:'Project schedule',labelKey:'nav.schedule',path:'/schedule'},{label:'Buildings, floors & units',labelKey:'nav.locations',path:'/locations'},{label:'Builders & clients',labelKey:'nav.clients',path:'/clients',roles:managers}]},
+ {label:'Workforce',labelKey:'nav.workforce',path:'/workers',icon:Users,roles:managers,children:[{label:'Crews',labelKey:'nav.crews',path:'/crews'},{label:'Assignments',labelKey:'nav.assignments',path:'/assignments'},{label:'Qualifications',labelKey:'nav.qualifications',path:'/qualifications'}]},
+ {label:'Timesheets',labelKey:'nav.timesheets',path:'/timesheets',icon:Clock3,children:[{label:'Weekly summary',labelKey:'nav.weekly',path:'/weekly'},{label:'Approval queue',labelKey:'nav.approvals',path:'/approvals',roles:managers}]},
+ {label:'Tasks & planning',labelKey:'nav.tasks',path:'/tasks',icon:ClipboardList,children:[{label:'Task board',labelKey:'nav.board',path:'/board'},{label:'Work calendar',labelKey:'nav.calendar',path:'/calendar'},{label:'Work orders',labelKey:'nav.workOrders',path:'/work-orders'}]},
+ {label:'Materials',labelKey:'nav.materials',path:'/materials',icon:Boxes,roles:managers,children:[{label:'Trade codes & rates',labelKey:'nav.rates',path:'/rates'},{label:'Material usage',labelKey:'nav.materialUsage',path:'/material-usage'}]},
+ {label:'Procurement',labelKey:'nav.procurement',path:'/purchase-orders',icon:ShoppingCart,roles:managers,children:[{label:'Suppliers',labelKey:'nav.suppliers',path:'/suppliers'}]},
+ {label:'Safety & JHA',labelKey:'nav.safety',path:'/safety',icon:ShieldCheck,children:[{label:'Incidents',labelKey:'nav.incidents',path:'/incidents',roles:managers}]},
+ {label:'Progress',labelKey:'nav.progress',path:'/progress',icon:TrendingUp,roles:managers},
+ {label:'Financials',labelKey:'nav.financials',path:'/finance',icon:Wallet,roles:managers},
+ {label:'Documents',labelKey:'nav.documents',path:'/documents',icon:FolderOpen},
+ {label:'Insights',labelKey:'nav.insights',path:'/insights',icon:BarChart3,roles:managers},
+ {label:'Settings',labelKey:'nav.settings',path:'/settings',icon:Settings,children:[{label:'User accounts',labelKey:'nav.users',path:'/users',roles:admins},{label:'Audit history',labelKey:'nav.audit',path:'/audit',roles:admins}]},
 ];
+
+function crumbFor(path:string,t:(k:string)=>string):{href?:string;label:string}[]{
+ const parts=path.split('/').filter(Boolean);
+ const crumbs: {href?:string;label:string}[]=[{href:'/',label:t('nav.workspace')}];
+ if(!parts.length){crumbs.push({label:t('nav.overview')});return crumbs;}
+ const root=parts[0];
+ const map:Record<string,string>={
+  site:'nav.site',projects:'nav.projects',workers:'nav.workforce',timesheets:'nav.timesheets',weekly:'nav.weekly',approvals:'nav.approvals',
+  tasks:'nav.tasks',board:'nav.board',calendar:'nav.calendar','work-orders':'nav.workOrders',materials:'nav.materials',rates:'nav.rates',
+  'material-usage':'nav.materialUsage','purchase-orders':'nav.procurement',suppliers:'nav.suppliers',safety:'nav.safety',incidents:'nav.incidents',
+  progress:'nav.progress',finance:'nav.financials',documents:'nav.documents',insights:'nav.insights',settings:'nav.settings',users:'nav.users',
+  audit:'nav.audit',schedule:'nav.schedule',locations:'nav.locations',clients:'nav.clients',crews:'nav.crews',assignments:'nav.assignments',
+  qualifications:'nav.qualifications',
+ };
+ if(root==='approvals'){crumbs.push({href:'/timesheets',label:t('nav.timesheets')},{label:t('nav.approvals')});return crumbs;}
+ if(map[root]){
+  const href=isResource(root)?'/'+root:'/'+root;
+  crumbs.push({href:parts[1]?href:undefined,label:t(map[root])});
+ }
+ if(parts[1]==='new')crumbs.push({label:t('action.new')});
+ else if(parts[1])crumbs.push({label:human(parts[1].slice(0,12))+'…'});
+ return crumbs;
+}
 
 function Login({onLogin}:{onLogin:()=>Promise<void>}){
  const {t,locale,setLocale}=useI18n();
@@ -50,8 +74,12 @@ function Login({onLogin}:{onLogin:()=>Promise<void>}){
 
 function MorePage({actor,onLogout}:{actor:Actor;onLogout:()=>void}){
  const {t,locale,setLocale}=useI18n();
+ const router=useRouter();
  const [q,setQ]=useState('');
  const [queue,setQueue]=useState<Awaited<ReturnType<typeof listOutbox>>>([]);
+ useEffect(()=>{
+  if(typeof window!=='undefined'&&window.matchMedia('(min-width:1024px)').matches){router.replace('/');}
+ },[router]);
  useEffect(()=>{listOutbox().then(setQueue).catch(()=>setQueue([]));const u=subscribeSync(()=>{listOutbox().then(setQueue).catch(()=>{});});return ()=>{u();};},[]);
  const items=moreItemsFor(actor.role).filter(i=>!q||t(i.labelKey).toLowerCase().includes(q.toLowerCase()));
  const groups=['field','office','account'] as const;
@@ -71,13 +99,63 @@ function Shell({actor,children,onLogout}:{actor:Actor;children:React.ReactNode;o
  const path=usePathname();const {t}=useI18n();
  const [mobile,setMobile]=useState(false);const [collapsed,setCollapsed]=useState(false);
  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
+ const [paletteOpen,setPaletteOpen]=useState(false);
+ const [shortcutsOpen,setShortcutsOpen]=useState(false);
+ const router=useRouter();
  useEffect(()=>{setMobile(false);},[path]);
+ useEffect(()=>{
+  const onKey=(e:KeyboardEvent)=>{
+   const target=e.target as HTMLElement|null;
+   const typing=!!target&&(target.tagName==='INPUT'||target.tagName==='TEXTAREA'||target.tagName==='SELECT'||target.isContentEditable);
+   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(v=>!v);return;}
+   if(!typing&&e.key==='?'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setShortcutsOpen(true);}
+   if(!typing&&e.key==='g'){
+    const once=(ev:KeyboardEvent)=>{
+     window.removeEventListener('keydown',once,true);
+     const map:Record<string,string>={o:'/',t:'/timesheets',p:'/projects',a:'/approvals'};
+     const dest=map[ev.key.toLowerCase()];if(dest){ev.preventDefault();router.push(dest);}
+    };
+    window.addEventListener('keydown',once,true);
+    setTimeout(()=>window.removeEventListener('keydown',once,true),800);
+   }
+  };
+  window.addEventListener('keydown',onKey);
+  return ()=>window.removeEventListener('keydown',onKey);
+ },[router]);
  const active=(p:string)=>p==='/'?path==='/'||path==='':path===p||path.startsWith(p+'/');
  const allowed=(roles?:string[])=>!roles||roles.includes(actor.role);
  const name=actor.name.split(' ').map(n=>n[0]).slice(0,2).join('').toUpperCase();
  const bottom=bottomNavFor(actor.role);
- const title=t(pageTitleKey(path));
- return <div className={'app-shell '+(collapsed?'collapsed':'')}>{mobile&&<button className="mobile-overlay" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={'sidebar '+(mobile?'mobile-open':'')}><div className="sidebar-brand"><Link href="/"><Logo light/></Link><button aria-label="Collapse navigation" className="collapse-button" onClick={()=>setCollapsed(v=>!v)}><PanelLeftClose size={19}/></button><button aria-label="Close menu" className="mobile-close" onClick={()=>setMobile(false)}><X size={20}/></button></div><div className="workspace-chip"><span className="workspace-avatar">{actor.organisation.name[0]}</span><span><b>{actor.organisation.name}</b><small>Canada · CAD</small></span></div><div className="nav-scroll"><div className="nav-caption">WORKSPACE</div>{nav.filter(n=>allowed(n.roles)).map(n=>{const Icon=n.icon;const children=n.children?.filter(c=>allowed(c.roles))??[];const selected=active(n.path)||children.some(c=>active(c.path));const open=expanded[n.path]??selected;return <div key={n.path} className="nav-group"><div className={'nav-line '+(selected?'nav-active':'')}><Link href={n.path} title={n.label}><Icon size={19}/><span>{n.label}</span></Link>{children.length>0&&<button aria-label={(open?'Collapse ':'Expand ')+n.label} onClick={()=>setExpanded(x=>({...x,[n.path]:!open}))}>{open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}</button>}</div>{children.length>0&&open&&!collapsed&&<div className="nav-sub">{children.map(c=><Link key={c.path} href={c.path} className={active(c.path)?'sub-active':''}>{c.label}</Link>)}</div>}</div>})}</div><div className="sidebar-footer"><div className="profile-avatar">{name}</div><div className="profile-text"><b>{actor.name}</b><small>{human(actor.role)}</small></div><button aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={19}/></button></div></aside><div className="main-area"><header className="topbar"><div className="topbar-left"><button className="mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={24}/></button><span>Workspace</span><ChevronRight size={15}/><strong className="page-title">{title}</strong></div><div className="topbar-right"><ConnectionChip/><Link className="top-avatar" href="/settings" title="Account settings">{name}</Link></div></header><main className="page-content">{children}</main><nav className="mobile-bottom" aria-label="Primary">{bottom.map(({key,labelKey,path:p,icon:I})=><Link href={p} className={active(p)||(key==='more'&&path.startsWith('/more'))?'active':''} key={key}><I size={24}/><span>{t(labelKey)}</span></Link>)}</nav><InstallPrompt/></div></div>;
+ const crumbs=crumbFor(path,t);
+ return <div className={'app-shell '+(collapsed?'collapsed':'')}>
+  <a className="skip-link" href="#main-content">{t('skip.content')}</a>
+  {mobile&&<button className="mobile-overlay" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}
+  <aside className={'sidebar '+(mobile?'mobile-open':'')}>
+   <div className="sidebar-brand"><Link href="/" aria-label="FieldSpan home"><Logo light/></Link><button aria-label="Collapse navigation" className="collapse-button" onClick={()=>setCollapsed(v=>!v)}><PanelLeftClose size={19}/></button><button aria-label="Close menu" className="mobile-close" onClick={()=>setMobile(false)}><X size={20}/></button></div>
+   <div className="workspace-chip"><span className="workspace-avatar">{actor.organisation.name[0]}</span><span><b>{actor.organisation.name}</b><small>Canada · CAD</small></span></div>
+   <div className="nav-scroll"><div className="nav-caption">WORKSPACE</div>{nav.filter(n=>allowed(n.roles)).map(n=>{const Icon=n.icon;const children=n.children?.filter(c=>allowed(c.roles))??[];const selected=active(n.path)||children.some(c=>active(c.path));const open=expanded[n.path]??selected;const label=n.labelKey?t(n.labelKey):n.label;return <div key={n.path} className="nav-group"><div className={'nav-line '+(selected?'nav-active':'')}><Link href={n.path} title={label}><Icon size={19}/><span>{label}</span></Link>{children.length>0&&<button aria-label={(open?'Collapse ':'Expand ')+label} onClick={()=>setExpanded(x=>({...x,[n.path]:!open}))}>{open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}</button>}</div>{children.length>0&&open&&!collapsed&&<div className="nav-sub">{children.map(c=><Link key={c.path} href={c.path} className={active(c.path)?'sub-active':''}>{c.labelKey?t(c.labelKey):c.label}</Link>)}</div>}</div>})}</div>
+   <div className="sidebar-footer"><div className="profile-avatar">{name}</div><div className="profile-text"><b>{actor.name}</b><small>{human(actor.role)}</small></div><button aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={19}/></button></div>
+  </aside>
+  <div className="main-area">
+   <header className="topbar">
+    <div className="topbar-left">
+     <button className="mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={24}/></button>
+     <nav className="breadcrumb" aria-label={t('breadcrumb.aria')}>
+      {crumbs.map((c,i)=><span key={i} className="crumb">{i>0&&<ChevronRight size={14} aria-hidden/>}{c.href&&i<crumbs.length-1?<Link href={c.href}>{c.label}</Link>:<strong aria-current={i===crumbs.length-1?'page':undefined}>{c.label}</strong>}</span>)}
+     </nav>
+    </div>
+    <div className="topbar-center desktop-only-search">
+     <button type="button" className="palette-trigger" onClick={()=>setPaletteOpen(true)}><Search size={16}/> <span>{t('palette.placeholder')}</span> <kbd>⌘K</kbd></button>
+    </div>
+    <div className="topbar-right"><ConnectionChip hideWhenOnline/><Link className="top-avatar" href="/settings" title="Account settings">{name}</Link></div>
+   </header>
+   <main id="main-content" className="page-content" tabIndex={-1}>{children}</main>
+   <nav className="mobile-bottom" aria-label="Primary">{bottom.map(({key,labelKey,path:p,icon:I})=><Link href={p} className={active(p)||(key==='more'&&path.startsWith('/more'))?'active':''} key={key}><I size={24}/><span>{t(labelKey)}</span></Link>)}</nav>
+   <InstallPrompt/>
+  </div>
+  <CommandPalette actor={actor} open={paletteOpen} onOpenChange={setPaletteOpen} onShowShortcuts={()=>setShortcutsOpen(true)}/>
+  <ShortcutsMap open={shortcutsOpen} onClose={()=>setShortcutsOpen(false)}/>
+ </div>;
 }
 
 export function Fieldspan(){
@@ -124,12 +202,13 @@ export function Fieldspan(){
    else if(root==='settings')page=<SettingsPage actor={actor} refresh={load}/>;
    else if(root==='users'&&actor.role==='ADMIN')page=<UsersPage/>;
    else if(root==='audit'&&actor.role==='ADMIN')page=<AuditPage/>;
-   else if(root==='approvals'&&manager)page=<RecordList key="approval" resource="timesheets" actor={actor} defaultFilter="SUBMITTED"/>;
+   else if(root==='approvals'&&manager)page=<ApprovalsPage actor={actor}/>;
    else if(root==='weekly')page=<SummaryPage/>;
    else if(root==='calendar')page=<CalendarPage/>;
    else if(root==='schedule')page=<SchedulePage/>;
    else if(root==='board')page=<RecordList key="board" resource="tasks" actor={actor} defaultBoard/>;
    else if(isResource(root)&&(manager||resources[root].worker||root==='workers'))page=parts[1]?<RecordEditor key={path} resource={root} id={parts[1]==='new'?null:parts[1]} actor={actor}/>:<RecordList key={root} resource={root} actor={actor}/>;
+   else if(root)page=<Empty title="Page not found" description="This page does not exist." action={<Button asChild variant="outline"><Link href="/">Back to Overview</Link></Button>}/>;
    else page=<Empty title="Page unavailable" description="This page is not available to your account."/>;
    return <Shell actor={actor} onLogout={logout}><ErrorBox error={error}/>{page}</Shell>;
   })()}
