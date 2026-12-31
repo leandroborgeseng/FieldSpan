@@ -76,10 +76,11 @@ export function DataTable({listKey,columns,rows,renderCell,hrefFor,selectable,se
     <table className="data-table">
       <thead><tr>
         {selectable&&<th className="col-check"><input type="checkbox" aria-label={t('table.selectAll')} checked={!!allSelected} onChange={e=>onToggleAll?.(sorted.map(r=>r.id),e.target.checked)}/></th>}
-        {shown.map(c=>{
+        {shown.map((c,i)=>{
           const ariaSort=sort?.key===c.key?(sort.dir==='asc'?'ascending':'descending'):'none';
           const numeric=c.numeric??NUMERIC_COLUMNS.has(c.key);
-          return <th key={c.key} aria-sort={ariaSort as any} className={numeric?'num':undefined}>
+          const sticky=i===0?'sticky-col'+(selectable?' with-check':''):'';
+          return <th key={c.key} aria-sort={ariaSort as any} className={[numeric?'num':'',sticky].filter(Boolean).join(' ')||undefined}>
             <button type="button" className="th-sort" onClick={()=>setSort(s=>toggleSort(s,c.key))}>
               {c.label}{sort?.key===c.key?<span aria-hidden>{sort.dir==='asc'?' ↑':' ↓'}</span>:null}
             </button>
@@ -99,8 +100,9 @@ export function DataTable({listKey,columns,rows,renderCell,hrefFor,selectable,se
             {selectable&&<td className="col-check" onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={t('table.selectRow')} checked={!!selectedIds?.has(row.id)} onChange={()=>onToggle?.(row.id)}/></td>}
             {shown.map((c,i)=>{
               const numeric=c.numeric??NUMERIC_COLUMNS.has(c.key);
+              const sticky=i===0?'sticky-col'+(selectable?' with-check':''):'';
               const content=c.key==='status'?<Badge value={row.status}/>:renderCell(row,c.key);
-              return <td key={c.key} className={numeric?'num':undefined}>{i===0?<Link className="record-link" href={href}>{content}</Link>:content}</td>;
+              return <td key={c.key} className={[numeric?'num':'',sticky].filter(Boolean).join(' ')||undefined}>{i===0?<Link className="record-link" href={href}>{content}</Link>:content}</td>;
             })}
             {rowActions&&<td className="col-actions" onClick={e=>e.stopPropagation()}>
               <div className="row-actions">

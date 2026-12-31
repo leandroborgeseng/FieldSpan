@@ -1,6 +1,6 @@
 /**
  * Desktop redesign acceptance probes (FS-D criteria that can be automated).
- * Viewports: 1366×768 and 1920×1080.
+ * Viewports: 1366×768 and 1920×1080 (Chromium). Sticky/thead use B1 scroller model.
  * Usage: SEED_ADMIN_EMAIL=... SEED_ADMIN_PASSWORD=... node scripts/desktop-redesign-audit.mjs
  */
 import {chromium} from 'playwright';
@@ -62,6 +62,23 @@ async function contrastSample(page){
   });
 }
 
+async function growTable(page){
+  await page.evaluate(()=>{
+    const tbody=document.querySelector('.desktop-only-table tbody, .table-scroll tbody, tbody');
+    if(!tbody)return;
+    const cols=tbody.querySelector('tr')?.children.length||5;
+    for(let i=0;i<80;i++){
+      const tr=document.createElement('tr');
+      for(let c=0;c<cols;c++){
+        const td=document.createElement('td');
+        td.textContent=c===0?`Wide label ${i} `.repeat(4):`cell ${i}-${c}`;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  });
+}
+
 const browser=await chromium.launch();
 const report={ok:true,viewports:{},checks:{}};
 try{
@@ -86,61 +103,74 @@ try{
     });
     await page.screenshot({path:join(outDir,`board-${vp.name}.png`)});
 
-    // FS-D-2 / FS-D-3 sticky
+    // FS-D-2 page chrome sticky + FS-D-3 thead sticky inside B1 scroller
     await page.goto(base+'/timesheets',{waitUntil:'domcontentloaded'});
     await page.waitForSelector('.data-table, table',{timeout:20000});
     await page.waitForTimeout(600);
-    await page.evaluate(()=>{
-      const tbody=document.querySelector('.desktop-only-table tbody, tbody');
-      if(!tbody)return;
-      const cols=tbody.querySelector('tr')?.children.length||5;
-      for(let i=0;i<80;i++){
-        const tr=document.createElement('tr');
-        for(let c=0;c<cols;c++){const td=document.createElement('td');td.textContent=`Audit ${i}-${c}`;tr.appendChild(td);}
-        tbody.appendChild(tr);
-      }
-    });
-    await page.evaluate(()=>window.scrollTo(0,1500));
-    await page.waitForTimeout(300);
-    const sticky=await page.evaluate(()=>{
+    await growTable(page);
+
+    // page-level sticky (sidebar/topbar)
+    await page.evaluate(()=>window.scrollTo(0,Math.min(1500,document.documentElement.scrollHeight)));
+    await page.waitForTimeout(250);
+    const pageSticky=await page.evaluate(()=>{
       const sidebar=document.querySelector('.sidebar')?.getBoundingClientRect();
       const topbar=document.querySelector('.topbar')?.getBoundingClientRect();
-      const th=document.querySelector('.desktop-only-table thead th, thead th');
-      const thr=th?.getBoundingClientRect();
-      const thPos=th?getComputedStyle(th).position:'missing';
-      const topbarH=Math.round(topbar?.height??65);
       return {
         sidebarTop:Math.round(sidebar?.top??999),
         topbarTop:Math.round(topbar?.top??999),
-        thPos,
-        thTop:Math.round(thr?.top??999),
-        ok:Math.round(sidebar?.top??999)===0&&Math.round(topbar?.top??999)===0&&thPos==='sticky'&&Math.round(thr?.top??999)>=topbarH-2,
+        ok:Math.round(sidebar?.top??999)===0&&Math.round(topbar?.top??999)===0,
+      };
+    });
+
+    // B1: scroll inside .table-scroll; thead sticks at top of scroller
+    const tableSticky=await page.evaluate(()=>{
+      const scroll=document.querySelector('.desktop-only-table.table-scroll, .table-scroll');
+      const th=document.querySelector('.desktop-only-table thead th, thead th');
+      if(scroll){
+        scroll.scrollTop=Math.min(900,scroll.scrollHeight);
+        scroll.scrollLeft=scroll.scrollWidth;
+      }
+      const thr=th?.getBoundingClientRect();
+      const sr=scroll?.getBoundingClientRect();
+      const thPos=th?getComputedStyle(th).position:'missing';
+      const scrollTop=Math.round(sr?.top??999);
+      const thTop=Math.round(thr?.top??999);
+      const ox=scroll?getComputedStyle(scroll).overflowX:'missing';
+      const oy=scroll?getComputedStyle(scroll).overflowY:'missing';
+      const canH=!!scroll&&scroll.scrollWidth>scroll.clientWidth+4;
+      const headerVisible=!!th&&thPos==='sticky'&&Math.abs(thTop-scrollTop)<=4&&(thr?.width??0)>0;
+      return {
+        thPos,thTop,scrollTop,ox,oy,canH,
+        scrollLeft:Math.round(scroll?.scrollLeft??0),
+        headerVisible,
+        ok:headerVisible&&(ox==='auto'||ox==='scroll')&&(oy==='auto'||oy==='scroll'),
       };
     });
     await page.screenshot({path:join(outDir,`timesheets-scrolled-${vp.name}.png`)});
 
-    // Reset scroll and capture list features
-    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.evaluate(()=>{
+      window.scrollTo(0,0);
+      const scroll=document.querySelector('.table-scroll');
+      if(scroll){scroll.scrollTop=0;scroll.scrollLeft=0;}
+    });
     await page.waitForTimeout(200);
     const tableFeatures=await page.evaluate(()=>{
       const sortable=[...document.querySelectorAll('.th-sort')].length;
-      const checks=[...document.querySelectorAll('.data-table input[type=checkbox]')].length;
+      const checks=[...document.querySelectorAll('.data-table input[type=checkbox], .desktop-only-table input[type=checkbox]')].length;
       const density=document.documentElement.dataset.tableDensity||'default';
       const openCols=[...document.querySelectorAll('.row-open')].length;
       const skip=!!document.querySelector('a.skip-link');
-      const crumb=!!document.querySelector('nav[aria-label="Breadcrumb"], nav.breadcrumb, nav[aria-label]');
-      return {sortable,checks,density,openCols,skip,crumb};
+      const crumb=!!document.querySelector('nav.breadcrumb, nav[aria-label="Breadcrumb"], nav[aria-label="Fil d’Ariane"], nav[aria-label="Fil d\'Ariane"]');
+      const approveBtns=[...document.querySelectorAll('button')].some(b=>/approve|approuver/i.test(b.textContent||''));
+      return {sortable,checks,density,openCols,skip,crumb,approveBtns};
     });
     const contrast=await contrastSample(page);
     await page.screenshot({path:join(outDir,`timesheets-${vp.name}.png`)});
 
-    // Command palette Ctrl/Cmd+K
-    await page.keyboard.press(process.platform==='darwin'?'Meta+K':'Control+K');
+    // Command palette
+    await page.keyboard.press('Control+K');
     await page.waitForTimeout(300);
-    const palette=await page.evaluate(()=>{
-      const dialog=document.querySelector('.cmdk[role=dialog]');
-      return {open:!!dialog};
-    });
+    const palette=await page.evaluate(()=>({open:!!document.querySelector('.cmdk[role=dialog]')}));
     await page.screenshot({path:join(outDir,`palette-${vp.name}.png`)});
     await page.keyboard.press('Escape');
 
@@ -149,8 +179,8 @@ try{
     await page.waitForTimeout(700);
     const approvals=await page.evaluate(()=>{
       const tabs=[...document.querySelectorAll('.subnav button')].map(b=>b.textContent||'');
-      const hasApprove=tabs.some(t=>/timesheet/i.test(t));
-      const hasPo=tabs.some(t=>/purchase|bon/i.test(t));
+      const hasApprove=tabs.some(t=>/timesheet|feuille/i.test(t));
+      const hasPo=tabs.some(t=>/purchase|bon|commande|order/i.test(t));
       const hasJha=tabs.some(t=>/jha|ast/i.test(t));
       return {tabs,ok:hasApprove&&hasPo&&hasJha};
     });
@@ -173,24 +203,35 @@ try{
       await page.waitForTimeout(500);
       const results=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa']).analyze();
       const bad=results.violations.filter(v=>v.impact==='serious'||v.impact==='critical');
-      if(bad.length)axeSerious.push({route,ids:bad.map(v=>v.id)});
+      if(bad.length)axeSerious.push({route,ids:bad.map(v=>v.id),nodes:bad.reduce((n,v)=>n+v.nodes.length,0)});
     }
 
-    const vpOk=board.ok&&sticky.ok&&approvals.ok&&palette.open&&tableFeatures.sortable>0&&tableFeatures.checks>0&&tableFeatures.openCols===0&&tableFeatures.skip&&(contrast.thRatio??0)>=4.5&&(contrast.linkRatio??0)>=4.5&&axeSerious.length===0&&skipFocus.isSkip;
+    const sticky={...pageSticky,table:tableSticky,ok:pageSticky.ok&&tableSticky.ok};
+    const vpOk=board.ok&&sticky.ok&&approvals.ok&&palette.open&&tableFeatures.sortable>0&&tableFeatures.checks>0&&tableFeatures.openCols===0&&tableFeatures.skip&&tableFeatures.crumb&&(contrast.thRatio??0)>=4.5&&(contrast.linkRatio??0)>=4.5&&axeSerious.length===0&&skipFocus.isSkip;
     report.viewports[vp.name]={board,sticky,tableFeatures,contrast,palette,approvals,skipFocus,axeSerious,ok:vpOk};
     if(!vpOk)report.ok=false;
     await context.close();
   }
 
-  // Overview / empty-ish shots at 1366
   const context=await browser.newContext({viewport:{width:1366,height:768},serviceWorkers:'block'});
   const page=await context.newPage();
   await login(page);
-  for(const [route,name] of [['/','overview'],['/purchase-orders','po'],['/safety','jha'],['/does-not-exist','not-found']]){
+  for(const [route,name] of [['/','overview'],['/purchase-orders','po'],['/safety','jha'],['/does-not-exist','not-found'],['/approvals','approvals-detail']]){
     await page.goto(base+route,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(600);
     await page.screenshot({path:join(outDir,`${name}-1366.png`)});
   }
+  // return modal + density/columns UI
+  await page.goto(base+'/timesheets',{waitUntil:'domcontentloaded'});
+  await page.waitForTimeout(700);
+  const returnBtn=page.locator('button',{hasText:/Return|Retourner/i}).first();
+  if(await returnBtn.count()){
+    await returnBtn.click();
+    await page.waitForTimeout(300);
+    await page.screenshot({path:join(outDir,'return-modal-1366.png')});
+    await page.keyboard.press('Escape');
+  }
+  await page.screenshot({path:join(outDir,'timesheets-controls-1366.png')});
   await context.close();
 }finally{
   await browser.close();

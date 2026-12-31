@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState,useMemo,type FormEvent} from 'react';
 import Link from 'next/link';
-import {useRouter} from 'next/navigation';
+import {useRouter,usePathname} from 'next/navigation';
 import {Search,Plus,ArrowLeft,Download,Upload,LayoutGrid,List,CheckCircle2,ClipboardList,Camera,RefreshCw,AlertTriangle} from 'lucide-react';
 import {resources,human,cad,calculateCents,displayDate,mayTransition,type ResourceKey,type Field} from '@fieldspan/domain';
 import {api,post,patch,message,today,type Actor,type Row,type Options} from './api';
@@ -144,11 +144,23 @@ export function ApprovalsPage({actor}:{actor:Actor}){
 
 export function RecordList({resource,actor,defaultFilter='',defaultBoard=false}:{resource:ResourceKey;actor:Actor;defaultFilter?:string;defaultBoard?:boolean}){
  const {t,locale}=useI18n();
- const def=resources[resource];const [data,setData]=useState<Row[]>([]);const [options,setOptions]=useState<Options>({});const [total,setTotal]=useState(0);const [offset,setOffset]=useState(0);const [filter,setFilter]=useState(defaultFilter);const [search,setSearch]=useState('');const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [board,setBoard]=useState(defaultBoard);const [lastUpdated,setLastUpdated]=useState('');const [fromCache,setFromCache]=useState('');
+ const router=useRouter();const pathname=usePathname();
+ const initialQs=typeof window!=='undefined'?new URLSearchParams(window.location.search):null;
+ const def=resources[resource];const [data,setData]=useState<Row[]>([]);const [options,setOptions]=useState<Options>({});const [total,setTotal]=useState(0);const [offset,setOffset]=useState(0);const [filter,setFilter]=useState(()=>initialQs?.get('status')||defaultFilter);const [search,setSearch]=useState(()=>initialQs?.get('q')||'');const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [board,setBoard]=useState(defaultBoard);const [lastUpdated,setLastUpdated]=useState('');const [fromCache,setFromCache]=useState('');
  const [selected,setSelected]=useState<Set<string>>(new Set());
  const [busy,setBusy]=useState(false);const [returnOpen,setReturnOpen]=useState(false);const [returnTargets,setReturnTargets]=useState<Row[]>([]);const [notice,setNotice]=useState('');
  const size=100;
  const canApprove=actor.role!=='WORKER'&&APPROVAL_RESOURCES.has(resource);
+ useEffect(()=>{
+  if(defaultFilter==='SUBMITTED')return;
+  const params=new URLSearchParams();
+  if(filter)params.set('status',filter);
+  if(search.trim())params.set('q',search.trim());
+  const qs=params.toString();
+  const next=qs?pathname+'?'+qs:pathname;
+  const cur=pathname+(window.location.search||'');
+  if(next!==cur)router.replace(next,{scroll:false});
+ },[filter,search,pathname,router,defaultFilter]);
  useEffect(()=>{let active=true;setLoading(true);setError('');setFromCache('');Promise.all([api<{items:Row[];total:number}>('/records/'+resource+'?offset='+offset+'&limit='+size),api<Options>('/records/'+resource+'/options')]).then(([r,o])=>{if(active){setData(r.items);setTotal(r.total);setOptions(o);setLastUpdated(new Date().toLocaleTimeString(locale==='fr'?'fr-CA':'en-CA',{hour:'2-digit',minute:'2-digit'}));void rememberList(resource,r);}}).catch(async e=>{if(!active)return;const cached=await offlineList(resource);if(cached?.data&&typeof cached.data==='object'&&cached.data&&'items' in (cached.data as object)){const r=cached.data as {items:Row[];total:number};setData(r.items);setTotal(r.total);setLastUpdated(new Date(cached.updatedAt).toLocaleTimeString(locale==='fr'?'fr-CA':'en-CA',{hour:'2-digit',minute:'2-digit'}));setFromCache(new Date(cached.updatedAt).toLocaleTimeString(locale==='fr'?'fr-CA':'en-CA',{hour:'2-digit',minute:'2-digit'}));setError('');}else setError(humanizeLoadError(message(e),def.title));}).finally(()=>active&&setLoading(false));return ()=>{active=false}},[resource,offset,locale]);
  const visible=useMemo(()=>data.filter(r=>(!filter||r.status===filter)&&(!search||def.columns.some(c=>valueOf(resource,c,r,options).toLowerCase().includes(search.toLowerCase())))),[data,filter,search,def,resource,options]);
  const columns=def.columns.filter(c=>!(actor.role==='WORKER'&&resource==='projects'&&c==='contractValue')).map(c=>({key:c,label:label(resource,c),numeric:NUMERIC_COLUMNS.has(c)}));
