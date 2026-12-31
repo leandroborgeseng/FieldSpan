@@ -4,7 +4,10 @@ async function refresh(){if(!refreshing)refreshing=fetch('/api/auth/refresh',{me
 export async function api<T=any>(path:string,init:RequestInit={},retry=true):Promise<T>{
  const headers=new Headers(init.headers||{});
  if(!headers.has('Content-Type'))headers.set('Content-Type','application/json');
- const response=await fetch('/api'+path,{...init,credentials:'same-origin',headers,cache:'no-store'});
+ const method=(init.method||'GET').toUpperCase();
+ // Allow the service worker to NetworkFirst-cache GET /auth/me and lists for offline shell.
+ const cacheMode=init.cache??(method==='GET'?'default':'no-store');
+ const response=await fetch('/api'+path,{...init,credentials:'same-origin',headers,cache:cacheMode});
  if(response.status===401&&retry&&!path.startsWith('/auth/login')&&await refresh())return api<T>(path,init,false);
  if(!response.ok){const body=await response.json().catch(()=>({}));throw new ApiError(Array.isArray(body.message)?body.message.join('; '):body.message||'Request failed. Check your connection.',response.status);}
  return response.json() as Promise<T>;

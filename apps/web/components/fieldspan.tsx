@@ -11,9 +11,17 @@ import {OverviewPage,FinancePage,SettingsPage,UsersPage,AuditPage,SummaryPage,Ca
 import {bottomNavFor,moreItemsFor,pageTitleKey} from './nav';
 import {I18nProvider,useI18n} from './i18n';
 import {ConnectionChip} from './offline/status';
-import {clearUserOfflineData,listOutbox} from './offline/db';
+import {clearUserOfflineData,listOutbox,updateOutbox} from './offline/db';
 import {flushOutbox,resolveConflict,subscribeSync} from './offline/sync';
 import {InstallPrompt} from './install-prompt';
+
+const ACTOR_CACHE_KEY='fs-actor-cache';
+function readCachedActor():Actor|null{
+ try{const raw=localStorage.getItem(ACTOR_CACHE_KEY);return raw?JSON.parse(raw) as Actor:null;}catch{return null;}
+}
+function writeCachedActor(actor:Actor|null){
+ try{if(actor)localStorage.setItem(ACTOR_CACHE_KEY,JSON.stringify(actor));else localStorage.removeItem(ACTOR_CACHE_KEY);}catch{/* ignore */}
+}
 
 type NavItem={label:string;path:string;icon:typeof LayoutDashboard;roles?:string[];children?:{label:string;path:string;roles?:string[]}[]};
 const managers=['ADMIN','MANAGER'];const admins=['ADMIN'];
@@ -49,9 +57,10 @@ function MorePage({actor,onLogout}:{actor:Actor;onLogout:()=>void}){
  const groups=['field','office','account'] as const;
  return <div className="more-page"><div className="page-heading"><div><h1>{t('nav.more')}</h1><p>{actor.name} · {human(actor.role)}</p></div></div>
   <div className="search"><Search size={18}/><input value={q} onChange={e=>setQ(e.target.value)} placeholder={t('more.search')} aria-label={t('more.search')}/></div>
-  {queue.length>0&&<section className="panel"><div className="panel-heading"><div><h2>{t('more.syncQueue')}</h2></div><Button size="sm" variant="outline" onClick={()=>void flushOutbox()}>Sync now</Button></div>
+  {queue.length>0&&<section className="panel"><div className="panel-heading"><div><h2>{t('more.syncQueue')}</h2></div><Button size="sm" variant="outline" onClick={()=>void flushOutbox().then(()=>listOutbox().then(setQueue))}>Sync now</Button></div>
    <ul className="mobile-card-list" style={{display:'flex'}}>{queue.map(item=><li key={item.id} className="mobile-card"><div className="mobile-card-row1"><strong>{item.resource} · {item.op}</strong><span className={'sync-badge '+item.status}>{item.status}</span></div>
     {item.status==='conflict'&&<div className="field-actions"><Button size="sm" onClick={()=>void resolveConflict(item.id,'keep').then(()=>listOutbox().then(setQueue))}>{t('conflict.keep')}</Button><Button size="sm" variant="outline" onClick={()=>void resolveConflict(item.id,'server').then(()=>listOutbox().then(setQueue))}>{t('conflict.useServer')}</Button><Button size="sm" variant="ghost" onClick={()=>void resolveConflict(item.id,'duplicate').then(()=>listOutbox().then(setQueue))}>{t('conflict.duplicate')}</Button></div>}
+    {item.status==='failed'&&<div className="field-actions"><Button size="sm" onClick={()=>void updateOutbox(item.id,{status:'pending',lastError:undefined}).then(()=>flushOutbox()).then(()=>listOutbox().then(setQueue))}>{t('sync.retry')}</Button></div>}
     {item.lastError&&<small className="muted">{item.lastError}</small>}</li>)}</ul></section>}
   <div className="more-groups">{groups.map(g=>{const list=items.filter(i=>i.group===g);if(!list.length)return null;return <div className="more-group" key={g}><h2>{t('more.'+g)}</h2>{list.map(i=>{const Icon=i.icon;return <Link key={i.path} href={i.path} className="more-link"><Icon size={20}/><span>{t(i.labelKey)}</span><ChevronRight size={18} style={{marginLeft:'auto'}}/></Link>})}</div>})}</div>
   <section className="panel"><label>{t('more.language')}<select value={locale} onChange={e=>setLocale(e.target.value as 'en'|'fr')}><option value="en">English (Canada)</option><option value="fr">Français (Canada)</option></select></label>
@@ -74,7 +83,20 @@ function Shell({actor,children,onLogout}:{actor:Actor;children:React.ReactNode;o
 export function Fieldspan(){
  const [actor,setActor]=useState<Actor|null>(null);const [initial,setInitial]=useState(true);const [error,setError]=useState('');
  const path=usePathname();const router=useRouter();
- async function load(){try{setActor(await api<Actor>('/auth/me'));setError('');}catch(e){setActor(null);if(!(e instanceof ApiError&&e.status===401))setError(message(e));}finally{setInitial(false)}}
+ async function load(){
+  try{
+   const me=await api<Actor>('/auth/me');
+   setActor(me);writeCachedActor(me);setError('');
+  }catch(e){
+   if(e instanceof ApiError&&e.status===401){
+    writeCachedActor(null);setActor(null);setError('');
+   }else{
+    const cached=readCachedActor();
+    if(cached){setActor(cached);setError('');}
+    else{setActor(null);setError(message(e));}
+   }
+  }finally{setInitial(false);}
+ }
  useEffect(()=>{void load()},[]);
  useEffect(()=>{
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return;
@@ -86,6 +108,7 @@ export function Fieldspan(){
   try{
    await post('/auth/logout',{});
    await clearUserOfflineData();
+   writeCachedActor(null);
    setActor(null);router.replace('/');
   }catch(e){setError(message(e))}
  }

@@ -8,7 +8,17 @@ const withSerwist=withSerwistInit({
   swSrc:'app/sw.ts',
   swDest:'public/sw.js',
   disable:process.env.NODE_ENV==='development'&&process.env.FIELDSPAN_SW!=='1',
-  additionalPrecacheEntries:[{url:'/offline',revision}],
+  additionalPrecacheEntries:[
+    {url:'/offline',revision},
+    {url:'/',revision},
+    {url:'/timesheets',revision},
+    {url:'/timesheets/new',revision},
+    {url:'/safety',revision},
+    {url:'/safety/new',revision},
+    {url:'/projects',revision},
+    {url:'/tasks',revision},
+    {url:'/more',revision},
+  ],
   reloadOnOnline:false,
 });
 

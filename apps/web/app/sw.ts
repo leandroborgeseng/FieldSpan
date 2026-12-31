@@ -12,12 +12,13 @@ declare const self:ServiceWorkerGlobalScope;
 
 const serwist=new Serwist({
   precacheEntries:self.__SW_MANIFEST,
-  skipWaiting:false,
+  skipWaiting:true,
   clientsClaim:true,
   navigationPreload:true,
   runtimeCaching:[
     {
-      matcher:({url,request})=>request.method==='GET'&&url.pathname.startsWith('/api/auth'),
+      // Keep login/refresh/logout network-only; /api/auth/me uses NetworkFirst below for offline session.
+      matcher:({url,request})=>request.method==='GET'&&url.pathname.startsWith('/api/auth')&&url.pathname!=='/api/auth/me',
       handler:new NetworkOnly(),
     },
     {
@@ -29,7 +30,21 @@ const serwist=new Serwist({
       handler:new NetworkFirst({
         cacheName:'fieldspan-api',
         networkTimeoutSeconds:3,
-        plugins:[new ExpirationPlugin({maxEntries:80,maxAgeSeconds:60*60*12})],
+        plugins:[
+          {
+            // Never persist 401/5xx — a cached 401 after login would clear the offline session.
+            cacheWillUpdate:async({response})=>response&&response.ok?response:null,
+          },
+          new ExpirationPlugin({maxEntries:80,maxAgeSeconds:60*60*12}),
+        ],
+      }),
+    },
+    {
+      matcher:({request})=>request.mode==='navigate',
+      handler:new NetworkFirst({
+        cacheName:'fieldspan-pages',
+        networkTimeoutSeconds:3,
+        plugins:[new ExpirationPlugin({maxEntries:40,maxAgeSeconds:60*60*24})],
       }),
     },
     {

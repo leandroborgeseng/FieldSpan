@@ -27,7 +27,7 @@ const en:Dict={
   'empty.generic':'Nothing here yet.','site.title':'Site operations today','site.sub':'Crews, JHAs, tasks and deliveries for the worksite day.',
   'conflict.title':'Needs attention','conflict.yours':'Your version','conflict.server':'Server version',
   'conflict.keep':'Keep mine','conflict.useServer':'Use server','conflict.duplicate':'Duplicate as new',
-  'sync.pending':'Saved on this device — will sync when online','sync.queue':'Sync queue',
+  'sync.pending':'Saved on this device — will sync when online','sync.queue':'Sync queue','sync.retry':'Retry sync',
   'refresh':'Refresh','lastUpdated':'Last updated {t}',
 };
 
@@ -54,7 +54,7 @@ const fr:Dict={
   'empty.generic':'Rien pour l’instant.','site.title':'Opérations du chantier','site.sub':'Équipes, JHA, tâches et livraisons du jour.',
   'conflict.title':'Attention requise','conflict.yours':'Votre version','conflict.server':'Version serveur',
   'conflict.keep':'Garder la mienne','conflict.useServer':'Utiliser le serveur','conflict.duplicate':'Dupliquer',
-  'sync.pending':'Enregistré sur cet appareil — sync à la reconnexion','sync.queue':'File de sync',
+  'sync.pending':'Enregistré sur cet appareil — sync à la reconnexion','sync.queue':'File de sync','sync.retry':'Réessayer',
   'refresh':'Actualiser','lastUpdated':'Dernière màj {t}',
 };
 

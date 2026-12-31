@@ -1,10 +1,31 @@
+import Link from 'next/link';
+
 export default function OfflinePage(){
   return (
-    <main style={{minHeight:'100vh',display:'grid',placeItems:'center',padding:24,fontFamily:'system-ui',background:'#f4f7fa',color:'#142e45'}}>
-      <div style={{maxWidth:420,textAlign:'center'}}>
-        <h1 style={{fontSize:28,marginBottom:8}}>You are offline</h1>
-        <p style={{color:'#54687a',lineHeight:1.5}}>FieldSpan will reconnect when your signal returns. Open Timesheets or Safety to review items saved on this device.</p>
-      </div>
+    <main className="offline-shell">
+      <header className="offline-top">
+        <strong>FieldSpan</strong>
+        <span className="conn-chip offline">Offline</span>
+      </header>
+      <section className="offline-body">
+        <h1>You are offline</h1>
+        <p>FieldSpan will reconnect when your signal returns. Open Timesheets or Safety to review items saved on this device, or continue from a page you already visited.</p>
+        <nav className="offline-links" aria-label="Offline shortcuts">
+          <Link href="/timesheets">Timesheets</Link>
+          <Link href="/timesheets/new">New timesheet</Link>
+          <Link href="/safety">Safety / JHA</Link>
+          <Link href="/safety/new">New JHA</Link>
+          <Link href="/tasks">Tasks</Link>
+          <Link href="/more">More · sync queue</Link>
+        </nav>
+      </section>
+      <nav className="mobile-bottom offline-bottom" aria-label="Primary">
+        <Link href="/">Today</Link>
+        <Link href="/timesheets">Time</Link>
+        <Link href="/tasks">Tasks</Link>
+        <Link href="/safety">Safety</Link>
+        <Link href="/more">More</Link>
+      </nav>
     </main>
   );
 }

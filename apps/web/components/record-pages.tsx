@@ -10,6 +10,7 @@ import {MobileCardList,MobileBoard} from './mobile-cards';
 import {useI18n} from './i18n';
 import {queueCreate,rememberList,offlineList} from './offline/sync';
 import {saveDraft,getDraft} from './offline/db';
+import {buildTimesheetCreatePayload} from './timesheet-payload';
 
 const label=(key:ResourceKey,c:string)=>c==='amountCents'?'Amount (CAD)':c==='createdAt'?'Created':c==='status'?'Status':resources[key].fields.find(f=>f.key===c)?.label??human(c);
 function valueOf(key:ResourceKey,col:string,row:Row,options:Options){
@@ -91,8 +92,13 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
  const change=(key:string,v:any)=>{setValues(x=>{const next={...x,[key]:v};void saveDraft((id??'new')+':'+resource,resource,next).then(()=>setDraftNote(t('draft.local')+' · '+new Date().toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit'})));return next;});};
  async function save(e?:FormEvent){e?.preventDefault();setSaving(true);setError('');setSuccess('');
   try{
-   const data:Record<string,any>={};
-   for(const f of def.fields){if(id&&locked(f))continue;if(!isVisible(f)&&f.key==='receivedQty')continue;let v=values[f.key];if(resource==='timesheets'&&f.key==='hours'&&values.payMode==='PIECEWORK')v=0;if(resource==='timesheets'&&f.key==='quantity'&&values.payMode==='HOURLY')v=0;if(resource==='timesheets'&&f.key==='rateId'&&values.payMode==='HOURLY')v=null;if(resource==='timesheets'&&f.key==='rate'&&(worker||values.payMode==='PIECEWORK'))v=0;if(v==='')v=null;if(v===null&&f.required&&isVisible(f))throw Error(f.label+' is required.');if(isVisible(f)||(id&&data))data[f.key]=v;}
+   let data:Record<string,any>={};
+   if(resource==='timesheets'){
+    data=buildTimesheetCreatePayload(values,worker);
+    if(id){for(const f of def.fields){if(locked(f))delete data[f.key];}}
+   }else{
+    for(const f of def.fields){if(id&&locked(f))continue;if(!isVisible(f)&&f.key==='receivedQty')continue;let v=values[f.key];if(v==='')v=null;if(v===null&&f.required&&isVisible(f))throw Error(f.label+' is required.');if(isVisible(f)||(id&&data))data[f.key]=v;}
+   }
    if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety')){
     const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;
     await queueCreate(resource,data,resource==='safety'?attachment:undefined);
@@ -112,7 +118,12 @@ export function RecordEditor({resource,id,actor}:{resource:ResourceKey;id:string
    setRow(saved);setValues(initialValues(resource,saved));setSuccess('Saved.');
   }catch(e){
    if(!navigator.onLine&&!id&&(resource==='timesheets'||resource==='safety')){
-    try{const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;await queueCreate(resource as 'timesheets'|'safety',values,resource==='safety'?attachment:undefined);setSuccess(t('sync.pending'));router.push('/'+resource);return;}catch{}
+    try{
+     const attachment=photo?{fileName:photo.name||'photo.jpg',mimeType:photo.type||'image/jpeg',blob:photo}:undefined;
+     const payload=resource==='timesheets'?buildTimesheetCreatePayload(values,worker):(()=>{const d:Record<string,any>={};for(const f of def.fields){if(!isVisible(f))continue;let v=values[f.key];if(v==='')v=null;d[f.key]=v;}return d;})();
+     await queueCreate(resource as 'timesheets'|'safety',payload,resource==='safety'?attachment:undefined);
+     setSuccess(t('sync.pending'));router.push('/'+resource);return;
+    }catch{}
    }
    setError(message(e));
   }finally{setSaving(false);}

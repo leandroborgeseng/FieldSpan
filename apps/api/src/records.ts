@@ -4,6 +4,7 @@ import {z} from 'zod';
 import type {Response} from 'express';
 import {calculateCents,isResource,mayTransition,resources,validateFields,type ResourceKey} from '@fieldspan/domain';
 import {Db} from './db';
+import {withIdempotencyClaim} from './idempotency';
 import {SessionGuard,type Actor,type AuthedRequest} from './security';
 // AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
@@ -33,20 +34,27 @@ export class RecordService{
  async withIdempotency(req:AuthedRequest,method:string,path:string,run:()=>Promise<unknown>){
   const raw=req.headers['idempotency-key'];
   const key=Array.isArray(raw)?raw[0]:raw;
-  if(!key||typeof key!=='string'||key.length<8||key.length>120)return run();
-  const existing=await this.db.idempotencyRecord.findUnique({where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key}}});
-  if(existing)return existing.response;
-  const result=await run();
-  try{
-   await this.db.idempotencyRecord.create({data:{orgId:req.actor.orgId,userId:req.actor.id,key,method,path,statusCode:201,response:result as Prisma.InputJsonValue}});
-  }catch(e){
-   if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002'){
-    const again=await this.db.idempotencyRecord.findUnique({where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key}}});
-    if(again)return again.response;
-   }
-   throw e;
-  }
-  return result;
+  return withIdempotencyClaim(typeof key==='string'?key:null,{method,path},{
+   find:async(k)=>{
+    const row=await this.db.idempotencyRecord.findUnique({where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key:k}}});
+    return row?{statusCode:row.statusCode,response:row.response}:null;
+   },
+   claim:async(k,meta)=>{
+    await this.db.idempotencyRecord.create({
+     data:{orgId:req.actor.orgId,userId:req.actor.id,key:k,method:meta.method,path:meta.path,statusCode:0,response:{status:'processing'} as Prisma.InputJsonValue},
+    });
+   },
+   complete:async(k,response,statusCode=201)=>{
+    await this.db.idempotencyRecord.update({
+     where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key:k}},
+     data:{statusCode,response:response as Prisma.InputJsonValue},
+    });
+   },
+   release:async(k)=>{
+    await this.db.idempotencyRecord.delete({where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key:k}}}).catch(()=>{});
+   },
+   isUniqueViolation:(e)=>e instanceof Prisma.PrismaClientKnownRequestError&&(e.code==='P2002'||String((e as {meta?:{code?:string}}).meta?.code??'')==='23505'),
+  },run);
  }
  private async projectIds(tx:Tx,a:Actor){
   if(!a.workerId)return [];

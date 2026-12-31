@@ -11,7 +11,7 @@ export function SerwistProvider({children}:{children:React.ReactNode}){
           const worker=reg.installing;
           if(!worker)return;
           worker.addEventListener('statechange',()=>{
-            if(worker.state==='installed'&&navigator.serviceWorker.controller){
+            if(worker.state==='installed'&&navigator.serviceWorker?.controller){
               const bar=document.createElement('div');
               bar.className='sw-update-banner';
               bar.innerHTML='<span>New version available</span><button type="button">Update</button>';
