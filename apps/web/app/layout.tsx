@@ -8,7 +8,7 @@ const splash=[
 ] as const;
 
 export const metadata:Metadata={
-  title:'FieldSpan | Construction operations',
+  // document.title (brand + slogan) is set client-side per locale in I18nProvider / offline page.
   description:'Connected construction operations for specialty trade contractors.',
   applicationName:'FieldSpan',
   appleWebApp:{capable:true,title:'FieldSpan',statusBarStyle:'default'},

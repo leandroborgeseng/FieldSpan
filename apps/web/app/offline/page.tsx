@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
-import {DEFAULT_LOCALE,normalizeLocale,resolveAcceptLanguage,translate,type AppLocale} from '@fieldspan/i18n';
+import {DEFAULT_LOCALE,intlTag,normalizeLocale,resolveAcceptLanguage,translate,type AppLocale} from '@fieldspan/i18n';
 
 function detect():AppLocale{
   try{
@@ -17,10 +17,15 @@ function detect():AppLocale{
 
 export default function OfflinePage(){
   const [locale,setLocale]=useState<AppLocale>(DEFAULT_LOCALE);
-  useEffect(()=>{setLocale(detect());},[]);
+  useEffect(()=>{
+    const loc=detect();
+    setLocale(loc);
+    document.documentElement.lang=intlTag(loc);
+    document.title=translate(loc,'app.title');
+  },[]);
   const t=(k:string)=>translate(locale,k);
   return (
-    <main className="offline-shell">
+    <main className="offline-shell" lang={intlTag(locale)}>
       <header className="offline-top">
         <strong>FieldSpan</strong>
         <span className="conn-chip offline">{t('offline.chip')}</span>

@@ -59,7 +59,7 @@ function deriveRoutes(){
 const ALLOW=new Set([
   'Holdback','GST/HST','WSIB','CAD','FieldSpan','Open-Meteo','Material','Manual',
   'PO','CO','JPEG','PNG','WebP','PDF','CSV','OK','ID','URL','API','HTTP','SMS','GPS',
-  'TOTAL','UNALLOCATED','LABOUR','MATERIALS','EQUIPMENT','SUBCONTRACT','OTHER',
+  'TOTAL','MATERIALS','EQUIPMENT','SUBCONTRACT',
   'EN','PT','ES','⌘K','Esc','Ctrl','Imperial','JHA','APR','ATS',
   'Brunswick','Newfoundland','Labrador','Scotia','Edward','Columbia',
   'Territories','Nunavut','Yukon','Ontario','Quebec','Manitoba','Saskatchewan','Alberta',

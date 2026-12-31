@@ -27,16 +27,20 @@ export function translate(locale:AppLocale|string|null|undefined,key:string,vars
   return s;
 }
 
-/** Prefer `{base}_{one|other}` via Intl.PluralRules; fall back to `{base}`. */
+/**
+ * Prefer `{base}_{one|other|zero}` via Intl.PluralRules; fall back to `{base}`.
+ * Count UIs: n===0 prefers `_zero`, else `_other` (pt CLDR maps 0→one, which reads poorly as "0 apontamento").
+ */
 export function translatePlural(locale:AppLocale|string|null|undefined,baseKey:string,n:number,vars?:Vars):string{
   const loc=normalizeLocale(locale)??(isAppLocale(locale)?locale:DEFAULT_LOCALE);
+  const count=Number(n);
+  const has=(suffix:string)=>!!(catalogs[loc]?.[baseKey+'_'+suffix]??catalogs[DEFAULT_LOCALE][baseKey+'_'+suffix]);
+  if(count===0&&has('zero'))return translate(loc,baseKey+'_zero',{n:count,...vars});
+  if(count===0&&has('other'))return translate(loc,baseKey+'_other',{n:count,...vars});
   const tag=loc==='en'?'en-CA':loc;
-  const cat=new Intl.PluralRules(tag).select(Number(n));
-  const specific=baseKey+'_'+cat;
-  if((catalogs[loc]?.[specific]??catalogs[DEFAULT_LOCALE][specific])){
-    return translate(loc,specific,{n,...vars});
-  }
-  return translate(loc,baseKey,{n,...vars});
+  const cat=new Intl.PluralRules(tag).select(count);
+  if(has(cat))return translate(loc,baseKey+'_'+cat,{n:count,...vars});
+  return translate(loc,baseKey,{n:count,...vars});
 }
 
 export function tFactory(locale:AppLocale){

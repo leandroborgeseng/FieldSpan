@@ -75,7 +75,12 @@ export function I18nProvider({children,initial,accountLocale}:{children:ReactNod
   },[accountLocale]);
 
   useEffect(()=>{
-    if(typeof document!=='undefined')document.documentElement.lang=intlTag(locale);
+    if(typeof document==='undefined')return;
+    document.documentElement.lang=intlTag(locale);
+    const title=translate(locale,'app.title');
+    document.title=title;
+    const node=document.querySelector('title');
+    if(node)node.textContent=title;
     try{localStorage.setItem(STORAGE_KEY,locale);}catch{/* ignore */}
   },[locale]);
 
@@ -130,12 +135,20 @@ export function statusLabel(status:string,locale:Locale){
 }
 
 export function pluralLabel(locale:Locale,baseKey:string,n:number,vars?:Vars){
+  const count=Number(n);
+  const pick=(suffix:string)=>{
+    const key=baseKey+'_'+suffix;
+    const translated=translate(locale,key,{n:count,...vars});
+    return translated!==key?translated:null;
+  };
+  // Match translatePlural: zero → _zero or _other (pt CLDR would pick "one" for 0).
+  if(count===0){
+    const zero=pick('zero')??pick('other');
+    if(zero)return zero;
+  }
   const tag=intlTag(locale);
-  const cat=new Intl.PluralRules(tag).select(Number(n));
-  const specific=baseKey+'_'+cat;
-  const translated=translate(locale,specific,{n,...vars});
-  if(translated!==specific)return translated;
-  return translate(locale,baseKey,{n,...vars});
+  const cat=new Intl.PluralRules(tag).select(count);
+  return pick(cat)??translate(locale,baseKey,{n:count,...vars});
 }
 
 export function resourceTitle(resource:string,locale:Locale,fallback:string){

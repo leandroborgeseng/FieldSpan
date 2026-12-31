@@ -23,7 +23,7 @@ const IDENTICAL_VALUE_ALLOWLIST=new Set([
   'English','Português (Brasil)','Español','Français (Canada)',
   'Status','Offline','Online','Normal','{n} h','PDF','JPEG','PNG','WebP',
   'Imperial',
-  '{ts} · {po} · {co}','{overdue} · {open}',
+  '{ts} · {po} · {co}','{overdue} · {open}','Total',
 ]);
 
 test('normalizeLocale maps legacy fr and aliases',()=>{
@@ -87,37 +87,62 @@ test('variable interpolation',()=>{
   assert.equal(translate('en','batch.selected',{n:3}),'3 selected');
 });
 
-test('translatePlural selects one/other via Intl.PluralRules',()=>{
-  assert.equal(translatePlural('pt-BR','count.timesheets',1),'1 apontamento');
-  assert.equal(translatePlural('pt-BR','count.timesheets',2),'2 apontamentos');
-  assert.equal(translatePlural('pt-BR','count.purchaseOrders',1),'1 ordem de compra');
-  // pt-BR CLDR: 0 is category "one"
-  assert.equal(translatePlural('pt-BR','count.purchaseOrders',0),'0 ordem de compra');
-  assert.equal(translatePlural('pt-BR','count.changeOrders',1),'1 OA');
-  assert.equal(translatePlural('pt-BR','count.changeOrders',2),'2 OAs');
-  assert.equal(translatePlural('es','count.purchaseOrders',1),'1 orden de compra');
-  assert.equal(translatePlural('es','count.purchaseOrders',2),'2 órdenes de compra');
-  assert.equal(translatePlural('es','count.timesheets',1),'1 hoja de horas');
-  assert.equal(translatePlural('es','pdf.co.days',1),'1 día');
-  assert.equal(translatePlural('es','pdf.co.days',3),'3 días');
-  assert.equal(translatePlural('en','count.timesheets',1),'1 timesheet');
-  assert.equal(translatePlural('en','count.timesheets',2),'2 timesheets');
-  assert.equal(translatePlural('en','pdf.co.days',1),'1 day');
-  assert.equal(translatePlural('en','count.changeOrders',0),'0 COs'); // en: 0 → other
-  assert.equal(translatePlural('en','batch.selected',1),'1 selected');
+test('translatePlural selects one/other; forces other for n=0',()=>{
+  for(const locale of ['en','pt-BR','es'] as const){
+    const samples:{base:string;zero:string;one:string;two:string;five:string}[]=[
+      locale==='pt-BR'?{
+        base:'count.timesheets',
+        zero:'0 apontamentos',one:'1 apontamento',two:'2 apontamentos',five:'5 apontamentos',
+      }:locale==='es'?{
+        base:'count.timesheets',
+        zero:'0 hojas de horas',one:'1 hoja de horas',two:'2 hojas de horas',five:'5 hojas de horas',
+      }:{
+        base:'count.timesheets',
+        zero:'0 timesheets',one:'1 timesheet',two:'2 timesheets',five:'5 timesheets',
+      },
+      locale==='pt-BR'?{
+        base:'count.purchaseOrders',
+        zero:'0 ordens de compra',one:'1 ordem de compra',two:'2 ordens de compra',five:'5 ordens de compra',
+      }:locale==='es'?{
+        base:'count.purchaseOrders',
+        zero:'0 órdenes de compra',one:'1 orden de compra',two:'2 órdenes de compra',five:'5 órdenes de compra',
+      }:{
+        base:'count.purchaseOrders',
+        zero:'0 purchase orders',one:'1 purchase order',two:'2 purchase orders',five:'5 purchase orders',
+      },
+      locale==='pt-BR'?{
+        base:'table.shown',
+        zero:'0 exibidos',one:'1 exibido',two:'2 exibidos',five:'5 exibidos',
+      }:locale==='es'?{
+        base:'table.shown',
+        zero:'0 mostrados',one:'1 mostrado',two:'2 mostrados',five:'5 mostrados',
+      }:{
+        base:'table.shown',
+        zero:'0 shown',one:'1 shown',two:'2 shown',five:'5 shown',
+      },
+    ];
+    for(const s of samples){
+      assert.equal(translatePlural(locale,s.base,0),s.zero,`${locale} ${s.base} n=0`);
+      assert.equal(translatePlural(locale,s.base,1),s.one,`${locale} ${s.base} n=1`);
+      assert.equal(translatePlural(locale,s.base,2),s.two,`${locale} ${s.base} n=2`);
+      assert.equal(translatePlural(locale,s.base,5),s.five,`${locale} ${s.base} n=5`);
+    }
+  }
+  assert.equal(translatePlural('pt-BR','count.changeOrders',0),'0 OAs');
   assert.equal(translatePlural('pt-BR','batch.selected',1),'1 selecionado');
-  assert.equal(translatePlural('pt-BR','batch.selected',3),'3 selecionados');
+  assert.equal(translatePlural('es','pdf.co.days',0),'0 días');
+  assert.equal(translatePlural('en','pdf.co.days',1),'1 day');
 });
 
-test('catalog plurals never render 1 + other-form in en/pt-BR/es',()=>{
+test('catalog plurals never render 1 + other-form; zero uses other in en/pt-BR/es',()=>{
   /** Plural stems that must not follow a bare "1 " (number disagreement). */
   const pluralStems=[
     'apontamentos','ordens de compra','OAs','tarefas atrasadas','pedidos enviados',
-    'lançamentos','projetos perto','dias','selecionados','pendentes','unidades',
+    'lançamentos','projetos perto','dias','selecionados','pendentes','unidades','exibidos',
     'timesheets','purchase orders','COs','overdue tasks','submitted orders','entries',
     'projects near','days','units','need attention',
     'hojas de horas','órdenes de compra','tareas atrasadas','pedidos enviados',
-    'entradas','proyectos cerca','días','seleccionados','pendientes','unidades',
+    'entradas','proyectos cerca','días','seleccionados','pendientes','unidades','mostrados',
     'requieren atención',
   ];
   const bad:string[]=[];
@@ -125,7 +150,7 @@ test('catalog plurals never render 1 + other-form in en/pt-BR/es',()=>{
     const cat=catalogsByLocale[locale];
     const bases=new Set<string>();
     for(const key of Object.keys(cat)){
-      if(key.endsWith('_one')||key.endsWith('_other'))bases.add(key.replace(/_(one|other)$/,''));
+      if(key.endsWith('_one')||key.endsWith('_other')||key.endsWith('_zero'))bases.add(key.replace(/_(one|other|zero)$/,''));
     }
     for(const base of bases){
       if(!cat[base+'_one']||!cat[base+'_other'])continue;
@@ -137,7 +162,9 @@ test('catalog plurals never render 1 + other-form in en/pt-BR/es',()=>{
           bad.push(`${locale}:${base} => ${JSON.stringify(one)} (1 <plural>)`);
         }
       }
-      // other-form with n=1 must differ from one-form when stems differ
+      const zero=translatePlural(locale,base,0);
+      const zeroExpected=translate(locale,cat[base+'_zero']?base+'_zero':base+'_other',{n:0});
+      if(zero!==zeroExpected)bad.push(`${locale}:${base} n=0 got ${JSON.stringify(zero)} want ${JSON.stringify(zeroExpected)}`);
       const otherAsOne=translate(locale,base+'_other',{n:1});
       if(otherAsOne!==expected&&one===otherAsOne){
         bad.push(`${locale}:${base} plural helper returned other-form for n=1`);

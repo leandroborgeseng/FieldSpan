@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {ChevronRight,CheckCircle2,Clock3,AlertTriangle,ArrowRight,Pencil} from 'lucide-react';
-import {cad,displayDate,type ResourceKey} from '@fieldspan/domain';
+import {displayDate,type ResourceKey} from '@fieldspan/domain';
 import {type Options,type Row} from './api';
 import {statusLabel,pluralLabel,useI18n} from './i18n';
 import {SyncBadge} from './offline/status';
@@ -47,10 +47,10 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
       line3=r.dueDate?t('mobile.due',{date:formatDate(String(r.dueDate))}):'';
       if(r.targetQty!=null)line3+=(line3?' · ':'')+Number(r.completedQty||0)+'/'+Number(r.targetQty);
     }else if(resource==='materials'){
-      title=String(r.name);line2=String(r.code)+' · '+statusLabel(String(r.unit),locale);line3=cad(Math.round(Number(r.unitCost)*100));
+      title=String(r.name);line2=String(r.code)+' · '+statusLabel(String(r.unit),locale);line3=formatCad(Math.round(Number(r.unitCost)*100));
     }else if(resource==='purchase-orders'){
       title=refLabel(options,'supplierId',r.supplierId);line2=refLabel(options,'projectId',r.projectId)+' · '+refLabel(options,'materialId',r.materialId);
-      line3=Number(r.receivedQty)+'/'+Number(r.quantity)+' · '+cad(Number(r.amountCents));
+      line3=Number(r.receivedQty)+'/'+Number(r.quantity)+' · '+formatCad(Number(r.amountCents));
     }else if(resource==='safety'){
       title=longDate(String(r.workDate),locale)+' · '+String(r.activity);line2=refLabel(options,'projectId',r.projectId)+(r.locationId?' · '+refLabel(options,'locationId',r.locationId):'');
       line3=refLabel(options,'workerId',r.workerId)+(r.inspection?' · '+t('mobile.inspectionsOk'):'')+(r.acknowledged?' · '+t('mobile.signed'):'');
@@ -62,7 +62,7 @@ export function MobileCardList({resource,rows,options,syncMap}:{resource:Resourc
       const num=typeof r.coNumber==='number'?'CO-'+String(r.coNumber).padStart(3,'0'):'CO';
       title=num+' · '+String(r.title||'');line2=refLabel(options,'projectId',r.projectId);
       const author=r.authorName?String(r.authorName):'';
-      line3=(author?author+' · ':'')+cad(Number(r.priceTotalCents||0))+(r.scheduleImpactDays!=null?' · '+Number(r.scheduleImpactDays)+' d':'');
+      line3=(author?author+' · ':'')+formatCad(Number(r.priceTotalCents||0))+(r.scheduleImpactDays!=null?' · '+Number(r.scheduleImpactDays)+' d':'');
     }else if(resource==='projects'){
       title=String(r.name);line2=String(r.code)+' · '+String(r.city);line3=r.manager?String(r.manager):'';
     }else if(resource==='workers'){
