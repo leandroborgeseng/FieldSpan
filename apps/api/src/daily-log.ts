@@ -5,6 +5,7 @@ import {existsSync,mkdtempSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {inflateSync} from 'node:zlib';
 
 export type LabourEntry={
   timesheetId:string;
@@ -186,7 +187,65 @@ export function buildDailyLogPdf(input:DailyLogPdfInput):Promise<Buffer>{
   });
 }
 
-/** Extract plain text from a daily-log PDF (prefers pdftotext; falls back to embedded Unicode hex). */
+/** Decode a PDF hex string (`AABB...`) to bytes. */
+function hexToBytes(hex:string):number[]{
+  const out:number[]=[];
+  for(let i=0;i+1<hex.length;i+=2)out.push(parseInt(hex.slice(i,i+2),16));
+  return out;
+}
+
+/** Parse pdfkit ToUnicode CMap into glyph-id → codepoint map (Identity-H style). */
+function parseToUnicode(cmap:string):Map<number,string>{
+  const map=new Map<number,string>();
+  const decodeUnicode=(hex:string)=>{
+    let s='';
+    for(let i=0;i+3<hex.length;i+=4){
+      const cp=parseInt(hex.slice(i,i+4),16);
+      if(cp)s+=String.fromCodePoint(cp);
+    }
+    return s;
+  };
+  const bfchar=/beginbfchar([\s\S]*?)endbfchar/g;
+  let block:RegExpExecArray|null;
+  while((block=bfchar.exec(cmap))){
+    const pair=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+    let m:RegExpExecArray|null;
+    while((m=pair.exec(block[1]))){
+      map.set(parseInt(m[1],16),decodeUnicode(m[2]));
+    }
+  }
+  const bfrange=/beginbfrange([\s\S]*?)endbfrange/g;
+  while((block=bfrange.exec(cmap))){
+    // Form: <start> <end> <dest>
+    const range=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+    let m:RegExpExecArray|null;
+    while((m=range.exec(block[1]))){
+      const start=parseInt(m[1],16);
+      const end=parseInt(m[2],16);
+      let cp=parseInt(m[3],16);
+      for(let g=start;g<=end;g++,cp++){
+        if(cp)map.set(g,String.fromCodePoint(cp));
+      }
+    }
+    // Form used by pdfkit: <start> <end> [<u0> <u1> ...]
+    const arrRange=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([^\]]*)\]/g;
+    while((m=arrRange.exec(block[1]))){
+      const start=parseInt(m[1],16);
+      const glyphs=[...m[3].matchAll(/<([0-9A-Fa-f]+)>/g)].map(x=>x[1]);
+      glyphs.forEach((hex,i)=>{
+        const s=decodeUnicode(hex);
+        if(s)map.set(start+i,s);
+      });
+    }
+  }
+  return map;
+}
+
+/**
+ * Extract plain text from a daily-log PDF.
+ * Prefers `pdftotext` when installed; otherwise walks content streams via ToUnicode
+ * (no network, works in CI without poppler).
+ */
 export function extractPdfText(pdf:Buffer):string{
   const dir=mkdtempSync(join(tmpdir(),'fs-pdf-'));
   const file=join(dir,'log.pdf');
@@ -198,18 +257,72 @@ export function extractPdfText(pdf:Buffer):string{
   finally{
     try{unlinkSync(file);}catch{/* ignore */}
   }
-  const parts:string[]=[];
-  const hexRe=/<((?:FEFF|feff)[0-9A-Fa-f]+)>/g;
-  let m:RegExpExecArray|null;
-  const raw=pdf.toString('binary');
-  while((m=hexRe.exec(raw))){
-    const hex=m[1];
-    let s='';
-    for(let i=0;i<hex.length;i+=4){
-      const code=parseInt(hex.slice(i,i+4),16);
-      if(code&&code!==0xfeff)s+=String.fromCharCode(code);
+
+  const raw=pdf.toString('latin1');
+  // Collect ToUnicode CMap stream bodies (deflate or plain).
+  const maps:Map<number,string>[]=[];
+  const tuRe=/\/ToUnicode\s+(\d+)\s+0\s+R/g;
+  let tu:RegExpExecArray|null;
+  {
+    const objRe=/(\d+)\s+0\s+obj/g;
+    let om:RegExpExecArray|null;
+    const byNum=new Map<number,string>();
+    while((om=objRe.exec(raw))){
+      const num=parseInt(om[1],10);
+      const start=om.index+om[0].length;
+      const end=raw.indexOf('endobj',start);
+      if(end>start)byNum.set(num,raw.slice(start,end));
     }
-    if(s)parts.push(s);
+    while((tu=tuRe.exec(raw))){
+      const body=byNum.get(parseInt(tu[1],10));
+      if(!body)continue;
+      const streamMatch=body.match(/stream\r?\n([\s\S]*?)\r?\nendstream/);
+      if(!streamMatch)continue;
+      let bytes=Buffer.from(streamMatch[1],'latin1');
+      if(/\/Filter\s*\/FlateDecode/.test(body)){
+        try{bytes=Buffer.from(inflateSync(bytes));}catch{continue;}
+      }
+      maps.push(parseToUnicode(bytes.toString('utf8')));
+    }
   }
-  return parts.join('\n');
+  const glyphMap=maps[0]??new Map<number,string>();
+
+  // Page content streams (deflated): hex glyph runs shown with Tj
+  const lines:string[]=[];
+  const objRe=/(\d+)\s+0\s+obj([\s\S]*?)endobj/g;
+  let om:RegExpExecArray|null;
+  while((om=objRe.exec(raw))){
+    const body=om[2];
+    if(!/\/Filter\s*\/FlateDecode/.test(body))continue;
+    const streamMatch=body.match(/stream\r?\n([\s\S]*?)\r?\nendstream/);
+    if(!streamMatch)continue;
+    let content:string;
+    try{content=inflateSync(Buffer.from(streamMatch[1],'latin1')).toString('latin1');}
+    catch{continue;}
+    if(!/Tj|TJ/.test(content))continue;
+    const decodeHexRun=(hex:string)=>{
+      const glyphs=hexToBytes(hex);
+      let s='';
+      for(let i=0;i+1<glyphs.length;i+=2){
+        const gid=(glyphs[i]<<8)|glyphs[i+1];
+        s+=glyphMap.get(gid)??'';
+      }
+      return s;
+    };
+    // Simple show: <aabb...> Tj
+    const show=/<([0-9A-Fa-f]+)>\s*Tj/g;
+    let sm:RegExpExecArray|null;
+    while((sm=show.exec(content))){
+      const s=decodeHexRun(sm[1]);
+      if(s)lines.push(s);
+    }
+    // pdfkit array show: [<aabb> 12 <ccdd...> 0] TJ
+    const arrShow=/\[([\s\S]*?)\]\s*TJ/g;
+    while((sm=arrShow.exec(content))){
+      let s='';
+      for(const hex of sm[1].matchAll(/<([0-9A-Fa-f]+)>/g))s+=decodeHexRun(hex[1]);
+      if(s)lines.push(s);
+    }
+  }
+  return lines.join('\n');
 }
