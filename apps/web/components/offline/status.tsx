@@ -26,7 +26,8 @@ export function ConnectionChip({hideWhenOnline=false}:{hideWhenOnline?:boolean})
 }
 
 export function SyncBadge({status}:{status?:string}){
-  if(!status||status==='synced')return <span className="sync-badge synced" title="Synced"><Check size={12}/> Synced</span>;
-  if(status==='conflict')return <span className="sync-badge attention"><AlertTriangle size={12}/> Needs attention</span>;
-  return <span className="sync-badge pending"><Clock3 size={12}/> Pending</span>;
+  const {t}=useI18n();
+  if(!status||status==='synced')return <span className="sync-badge synced" title={t('sync.badge.synced')}><Check size={12}/> {t('sync.badge.synced')}</span>;
+  if(status==='conflict')return <span className="sync-badge attention"><AlertTriangle size={12}/> {t('sync.badge.attention')}</span>;
+  return <span className="sync-badge pending"><Clock3 size={12}/> {t('sync.badge.pending')}</span>;
 }
