@@ -4,7 +4,9 @@ import {z} from 'zod';
 import type {Response} from 'express';
 import {calculateCents,isResource,mayTransition,resources,validateFields,type ResourceKey} from '@fieldspan/domain';
 import {Db} from './db';
+import {IdempotencyBusyError,withIdempotencyClaim} from './idempotency';
 import {SessionGuard,type Actor,type AuthedRequest} from './security';
+// AuthedRequest used for Idempotency-Key replay on create/update/transition.
 
 const models={
  clients:'client',projects:'project',locations:'location',workers:'worker',crews:'crew',assignments:'assignment',qualifications:'qualification',rates:'rate',timesheets:'timesheet',tasks:'task','work-orders':'workOrder',materials:'material','material-usage':'materialUsage',suppliers:'supplier','purchase-orders':'purchaseOrder',safety:'safetyAssessment',incidents:'incident',progress:'progressRecord',documents:'document',
@@ -29,6 +31,53 @@ const n=(value:unknown)=>Number(value??0);
 @Injectable()
 export class RecordService{
  constructor(@Inject(Db)private db:Db){}
+ async withIdempotency(req:AuthedRequest,method:string,path:string,run:()=>Promise<unknown>){
+  const raw=req.headers['idempotency-key'];
+  const key=Array.isArray(raw)?raw[0]:raw;
+  try{
+   return await withIdempotencyClaim(typeof key==='string'?key:null,{method,path},{
+    find:async(k)=>{
+     const row=await this.db.idempotencyRecord.findUnique({where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key:k}}});
+     return row?{statusCode:row.statusCode,response:row.response}:null;
+    },
+    claim:async(k,meta)=>{
+     await this.db.idempotencyRecord.create({
+      data:{orgId:req.actor.orgId,userId:req.actor.id,key:k,method:meta.method,path:meta.path,statusCode:0,response:{status:'processing'} as Prisma.InputJsonValue},
+     });
+    },
+    complete:async(k,response,statusCode=201)=>{
+     await this.db.idempotencyRecord.update({
+      where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key:k}},
+      data:{statusCode,response:response as Prisma.InputJsonValue},
+     });
+    },
+    release:async(k)=>{
+     await this.db.idempotencyRecord.delete({where:{orgId_userId_key:{orgId:req.actor.orgId,userId:req.actor.id,key:k}}}).catch(()=>{});
+    },
+    isUniqueViolation:(e)=>e instanceof Prisma.PrismaClientKnownRequestError&&(e.code==='P2002'||String((e as {meta?:{code?:string}}).meta?.code??'')==='23505'),
+   },run);
+  }catch(e){
+   if(e instanceof IdempotencyBusyError)throw new ConflictException(e.message);
+   throw e;
+  }
+ }
+ /** Sync field checks before claiming an idempotency key (avoids 500s on concurrent invalid payloads). */
+ assertCreateInput(key:ResourceKey,a:Actor,body:unknown){
+  const parsed=fieldInput.parse(body);if(parsed.version!==undefined)throw new BadRequestException('Do not send a version for new records.');
+  if(a.role==='WORKER'&&resources[key].worker!=='create')throw denied();
+  const raw={...parsed.data};if(a.role==='WORKER'){if(!a.workerId)throw denied();raw.workerId=a.workerId;}
+  const data=validateFields(key,raw);
+  if(key==='purchase-orders'&&n(data.receivedQty)>0)throw new BadRequestException('Receive materials after the order is approved.');
+  return data;
+ }
+ assertUpdateInput(key:ResourceKey,_a:Actor,body:unknown){
+  const parsed=fieldInput.parse(body);if(!parsed.version)throw new BadRequestException('Record version is required.');
+  validateFields(key,parsed.data,true);
+  return parsed;
+ }
+ assertTransitionInput(body:unknown){
+  return z.object({status:z.string().max(40),version,note:z.string().trim().max(1000).optional(),receivedQty:z.number().min(0).max(1e7).optional()}).strict().parse(body);
+ }
  private async projectIds(tx:Tx,a:Actor){
   if(!a.workerId)return [];
   const assignments=await tx.assignment.findMany({where:{orgId:a.orgId,workerId:a.workerId,status:'ACTIVE'},select:{projectId:true}});
@@ -207,9 +256,18 @@ export class RecordController{
  }
  @Get(':resource/options') options(@Req()r:AuthedRequest,@Param('resource')k:string){return this.service.formOptions(keyOf(k),r.actor);}
  @Get(':resource/:id') one(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string){return this.service.get(keyOf(k),r.actor,id);}
- @Post(':resource') create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){return this.service.create(keyOf(k),r.actor,body);}
- @Patch(':resource/:id') update(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){return this.service.update(keyOf(k),r.actor,id,body);}
- @Post(':resource/:id/transition') transition(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){return this.service.transition(keyOf(k),r.actor,id,body);}
+ @Post(':resource') async create(@Req()r:AuthedRequest,@Param('resource')k:string,@Body()body:unknown){
+  const key=keyOf(k);this.service.assertCreateInput(key,r.actor,body);
+  return this.service.withIdempotency(r,'POST','/records/'+k,async()=>this.service.create(key,r.actor,body));
+ }
+ @Patch(':resource/:id') async update(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){
+  const key=keyOf(k);this.service.assertUpdateInput(key,r.actor,body);
+  return this.service.withIdempotency(r,'PATCH','/records/'+k+'/'+id,async()=>this.service.update(key,r.actor,id,body));
+ }
+ @Post(':resource/:id/transition') async transition(@Req()r:AuthedRequest,@Param('resource')k:string,@Param('id')id:string,@Body()body:unknown){
+  const key=keyOf(k);this.service.assertTransitionInput(body);
+  return this.service.withIdempotency(r,'POST','/records/'+k+'/'+id+'/transition',async()=>this.service.transition(key,r.actor,id,body));
+ }
  @Post('documents/:id/attachment') upload(@Req()r:AuthedRequest,@Param('id')id:string,@Body()body:unknown){return this.service.upload(r.actor,id,body);}
  @Get('documents/:id/attachment') download(@Req()r:AuthedRequest,@Param('id')id:string,@Res()res:Response){return this.service.download(r.actor,id,res);}
 }

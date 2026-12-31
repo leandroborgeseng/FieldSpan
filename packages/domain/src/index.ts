@@ -1,14 +1,14 @@
 import { z } from 'zod';
 
 export type Role = 'ADMIN' | 'MANAGER' | 'WORKER';
-export type Field = { key: string; label: string; type: 'text'|'textarea'|'date'|'number'|'money'|'select'|'reference'|'email'|'checkbox'; required?: boolean; choices?: string[]; ref?: ResourceKey; initial?: string|number|boolean; min?: number; max?: number; precision?: number; readOnly?: boolean; };
+export type Field = { key: string; label: string; type: 'text'|'textarea'|'date'|'number'|'money'|'select'|'reference'|'email'|'checkbox'; required?: boolean; choices?: string[]; ref?: ResourceKey; initial?: string|number|boolean|''; min?: number; max?: number; precision?: number; readOnly?: boolean; };
 export type ResourceKey = 'clients'|'projects'|'locations'|'workers'|'crews'|'assignments'|'qualifications'|'rates'|'timesheets'|'tasks'|'work-orders'|'materials'|'material-usage'|'suppliers'|'purchase-orders'|'safety'|'incidents'|'progress'|'documents';
 export type ResourceDefinition = { title: string; singular: string; module: string; description: string; fields: Field[]; columns: string[]; worker?: 'read'|'own'|'create'; statuses?: string[]; transitions?: Record<string,string[]>; };
 const text=(key:string,label:string,required=true):Field=>({key,label,type:'text',required});
 const note=(key='notes',label='Notes'):Field=>({key,label,type:'textarea'});
 const date=(key:string,label:string,required=true):Field=>({key,label,type:'date',required});
-const num=(key:string,label:string,initial=0,max=1e7,precision=2):Field=>({key,label,type:'number',required:true,min:0,max,precision,initial});
-const money=(key:string,label:string,initial=0,precision=2):Field=>({...num(key,label,initial,1e8,precision),type:'money'});
+const num=(key:string,label:string,initial:number|''=0,max=1e7,precision=2):Field=>({key,label,type:'number',required:true,min:0,max,precision,initial});
+const money=(key:string,label:string,initial:number|''=0,precision=2):Field=>({...num(key,label,initial,1e8,precision),type:'money'});
 const select=(key:string,label:string,choices:string[],initial=choices[0]):Field=>({key,label,type:'select',required:true,choices,initial});
 const ref=(key:string,label:string,resource:ResourceKey,required=true):Field=>({key,label,type:'reference',required,ref:resource});
 const check=(key:string,label:string):Field=>({key,label,type:'checkbox',initial:false});
@@ -27,7 +27,7 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
  assignments:{title:'Project assignments',singular:'assignment',module:'Workforce',description:'Assign workers and crews to worksites.',worker:'own',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),text('role','Site role'),date('startDate','Start date'),select('status','Status',active)],columns:['projectId','workerId','role','startDate','status']},
  qualifications:{title:'Qualifications & training',singular:'qualification',module:'Workforce',description:'Track certifications and their expiry dates.',worker:'own',fields:[ref('workerId','Worker','workers'),text('name','Qualification'),date('issued','Issued date'),date('expires','Expiry date',false),text('evidence','Evidence reference',false),select('status','Status',['VALID','REVIEW','EXPIRED','MISSING'])],columns:['workerId','name','issued','expires','status']},
  rates:{title:'Trade codes & rates',singular:'rate',module:'Materials',description:'Configure production and labour unit rates in CAD.',worker:'read',fields:[text('code','Trade code'),text('name','Description'),select('payMode','Pay mode',['HOURLY','PIECEWORK']),select('unit','Unit',['hour','sq ft','m²','each','linear ft']),money('rate','Rate (CAD / unit)',0,4),select('status','Status',active)],columns:['code','name','payMode','unit','rate','status']},
- timesheets:{title:'Timesheet register',singular:'timesheet',module:'Timesheets',description:'Record hourly and piecework labour, submit and approve entries.',worker:'create',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),ref('locationId','Work area','locations',false),date('workDate','Work date'),select('payMode','Pay mode',['HOURLY','PIECEWORK']),num('hours','Hours worked',8,24),num('quantity','Piecework quantity',0),ref('rateId','Trade / rate code','rates',false),money('rate','Pay rate (CAD)',0,4),note()],columns:['workerId','projectId','workDate','payMode','hours','quantity','rate','amountCents','status'],statuses:flow,transitions:reviewTransitions},
+ timesheets:{title:'Timesheet register',singular:'timesheet',module:'Timesheets',description:'Record hourly and piecework labour, submit and approve entries.',worker:'create',fields:[ref('projectId','Project','projects'),ref('workerId','Worker','workers'),ref('locationId','Work area','locations',false),date('workDate','Work date'),select('payMode','Pay mode',['HOURLY','PIECEWORK']),num('hours','Hours worked','',24),num('quantity','Piecework quantity',''),ref('rateId','Trade / rate code','rates',false),money('rate','Pay rate (CAD)','',4),note()],columns:['workerId','projectId','workDate','payMode','hours','quantity','rate','amountCents','status'],statuses:flow,transitions:reviewTransitions},
  tasks:{title:'Task register',singular:'task',module:'Planning',description:'Plan, assign and complete field activities.',worker:'own',fields:[text('name','Task name'),ref('projectId','Project','projects'),ref('locationId','Work area','locations',false),ref('workerId','Assigned worker','workers',false),select('priority','Priority',['NORMAL','HIGH','LOW']),date('dueDate','Due date'),num('targetQty','Target quantity'),num('completedQty','Completed quantity'),select('unit','Unit',['sq ft','m²','each','hour']),note()],columns:['name','projectId','workerId','dueDate','priority','status'],statuses:work,transitions:workTransitions},
  'work-orders':{title:'Work order register',singular:'work order',module:'Planning',description:'Create, assign and track corrective or planned work orders.',worker:'own',fields:[text('name','Work order name'),ref('projectId','Project','projects'),ref('workerId','Assigned worker','workers',false),ref('locationId','Work area','locations',false),select('priority','Priority',['NORMAL','HIGH','LOW']),date('dueDate','Due date'),note('notes','Scope of work')],columns:['name','projectId','workerId','dueDate','priority','status'],statuses:work,transitions:workTransitions},
  materials:{title:'Material catalogue',singular:'material',module:'Materials',description:'Standardise item codes, measurements and unit costs.',fields:[text('code','Item code'),text('name','Material name'),select('unit','Unit',['each','sheet','box','bag','sq ft','m²','linear ft']),money('unitCost','Unit cost (CAD)'),select('status','Status',active),note()],columns:['code','name','unit','unitCost','status']},
@@ -41,7 +41,16 @@ export const resources: Record<ResourceKey,ResourceDefinition>={
 };
 export const resourceKeys=Object.keys(resources) as ResourceKey[];
 export const isResource=(key:string):key is ResourceKey=>Object.prototype.hasOwnProperty.call(resources,key);
-export const human=(status:unknown)=>String(status??'').replaceAll('_',' ').toLowerCase().replace(/\b\w/g,m=>m.toUpperCase());
+const ACRONYMS=new Set(['JHA','PO','CAD','EN','FR','QC']);
+export const human=(status:unknown)=>{
+ const parts=String(status??'').replaceAll('_',' ').split(/\s+/).filter(Boolean);
+ return parts.map(part=>{
+  const upper=part.toUpperCase();
+  if(ACRONYMS.has(upper))return upper;
+  if(part.toLowerCase()==='quebec'||part==='Québec')return 'Québec';
+  return part.toLowerCase().replace(/\b\w/g,m=>m.toUpperCase());
+ }).join(' ');
+};
 export function validateFields(key:ResourceKey,value:unknown,partial=false) {
  const shape:Record<string,z.ZodTypeAny>={};
  for(const f of resources[key].fields) {
